@@ -170,6 +170,15 @@ final class CardRecognizer {
     private(set) var lastHandBest: Float = 0
     /// 诊断：最近一次出牌识别命中数
     private(set) var lastPlayCount = 0
+    /// v54 诊断：每个出牌位的平均 NCC（0 = 这个位没牌）。用来看"认错点数"是不是分数不够。
+    private(set) var lastPlayScore: [Seat: Float] = [:]
+    /// v54 诊断：出牌区最终采用的方向
+    private(set) var lastPlayFlip = "?"
+    /// v54 诊断：手牌里数字牌 / 王的张数（总张数 = 两者之和）
+    private(set) var lastHandNumeric = 0
+    private(set) var lastHandJokers = 0
+    /// v54 诊断：补王时往左走的 4 个槽位的白占比（停在哪个槽一眼可见）
+    private(set) var lastJokerWalk: [Float] = []
 
     /// 实测的像素方向：true = 需要补偿翻转，nil = 还没测出来。
     /// 第一次认手牌时两个方向都试一遍，选中的缓存下来，之后只跑一遍。
@@ -345,10 +354,13 @@ final class CardRecognizer {
         }
 
         // v53：王 = 点阵上缺的那个槽，不再给王做模板
+        lastHandJokers = 0
+        lastJokerWalk = []
         if let f = bestFlip {
             handJokersByLattice(image: image, roi: bestROI, flipV: f, hits: bestHits,
                                 into: &bestHits)
         }
+        lastHandNumeric = max(0, bestHits.count - lastHandJokers)
 
         // 只有"真的认出来了"才缓存方向/尺度；单帧失败不再立刻清缓存（发牌动画、切后台都会单帧失败）
         if bestHits.count >= solidHandCount, let f = bestFlip {
@@ -427,6 +439,7 @@ final class CardRecognizer {
         let top = (roi.minY + hits[0].centerY * roi.height) * H - 20 * s
         var count = 0
         var sx = x0 - pitch
+        lastJokerWalk = []
         while count < 4, sx > 0 {
             // 角标的 y 允许上下晃 4px（发牌动画/选中上弹都会让整条手牌轻微位移），
             // 取几个位置里的最高分：宁可"像数字"也不冤枉记成王
@@ -439,14 +452,49 @@ final class CardRecognizer {
                 best = max(best, r.score)
                 if dy == 0 { white = r.white }
             }
+            lastJokerWalk.append(white)
+            // v54：加一道"竖着也是白卡"的硬校验。
+            // 只看 36x40 的角标窗口时，手牌左边的头像/气泡也常常够白，
+            // 于是点阵会一路往左补出 3、4 张根本不存在的王（用户这次截图：
+            // 一手 2 张王被记成 4 张，全局剩余王直接变 0）。真牌在竖直方向是
+            // 连续 120px 的白条，头像那种白只是零碎反光，用「最长连续白行」分开。
+            let run = whiteRunBelow(cg, x: roi.minX * W + sx + 4 * s, y: top,
+                                    w: 26 * s, h: 110 * s, flipV: flipV)
             // 有点数就是数字牌（说明已经走出手牌范围），不是白卡也停
-            if best >= 0.72 || white < 0.55 { break }
+            if best >= 0.72 || white < 0.55 || run < 28 { break }
             let cx = (sx + 18 * s) / roiW
             out.append(Hit(rank: Deck.joker, score: 0.5, centerX: cx,
                            centerY: hits[0].centerY, gx: 0, gy: 0))
             count += 1
             sx -= pitch
         }
+        lastHandJokers = count
+    }
+
+    /// v54：一段窄条里「连续白行」的最长长度（单位：网格行，44 行 ≈ 110px）。
+    /// 真牌竖着是白卡，整段都白；头像/桌面只有零星反光，连续段很短。
+    private func whiteRunBelow(_ cg: CGImage, x: CGFloat, y: CGFloat,
+                               w: CGFloat, h: CGFloat, flipV: Bool) -> Int {
+        let px = CGRect(x: x, y: y, width: w, height: h).integral
+        guard px.minX >= 0, px.minY >= 0,
+              px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
+              let crop = cg.cropping(to: px),
+              let g = buildGrids(crop, width: 10, height: 44, withBright: true, flipV: flipV)
+        else { return 0 }
+        var best = 0, cur = 0
+        g.bright.withUnsafeBufferPointer { bp in
+            guard let b = bp.baseAddress else { return }
+            for j in 0..<44 {
+                let n = Float(rectSum(b, 11, 0, j, 10, 1)) / 10
+                if n >= 0.5 {
+                    cur += 1
+                    if cur > best { best = cur }
+                } else {
+                    cur = 0
+                }
+            }
+        }
+        return best
     }
 
     /// v53：在一个指定像素位置上把 14 个点数各打一次分，返回最佳点数 / 分数 / 白占比。
@@ -534,27 +582,47 @@ final class CardRecognizer {
         var total = 0
         for seat in [Seat.partner, .left, .right] {
             guard let band = playBands[seat] else { continue }
-            var ranks: [String] = []
+            // v54：不再「第一个非空就 break」。
+            // v53 加了「都不像就记王」的兜底以后，**方向反了也会返回非空**（王王），
+            // 于是第一次尝试就 break，正确的方向根本没被试到 —— 用户看到的
+            // 「出 KK 认成王王」就是这么来的。现在两个方向都算，按质量取高的那个。
+            var bestRanks: [String] = []
+            var bestQ: Float = -1
+            var bestFlip = flips[0]
             for f in flips {
-                ranks = ranksInBand(cg, band: band, flipV: f)
-                if !ranks.isEmpty { break }
+                let (ranks, q) = ranksInBand(cg, band: band, flipV: f)
+                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = f }
             }
-            result[seat] = ranks
-            total += ranks.count
+            // 方向已锁的情况：如果锁定方向只认出一堆"王"（平均分很低），
+            // 说明方向其实锁反了 —— 再试一次反方向，谁像真牌用谁。
+            if flips.count == 1, !bestRanks.isEmpty,
+               bestQ / Float(max(bestRanks.count, 1)) < 0.78 {
+                let (ranks, q) = ranksInBand(cg, band: band, flipV: !flips[0])
+                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = !flips[0] }
+            }
+            result[seat] = bestRanks
+            total += bestRanks.count
+            if !bestRanks.isEmpty {
+                lastPlayScore[seat] = bestQ / Float(bestRanks.count)
+            } else {
+                lastPlayScore[seat] = 0
+            }
+            if seat == .partner { lastPlayFlip = bestFlip ? "F1" : "F0" }
         }
         lastPlayCount = total
         return result
     }
 
     /// 一个出牌位：白卡列剖面定簇 -> 簇宽数张数 -> 逐张角标 -> 无点数即王。
-    private func ranksInBand(_ cg: CGImage, band: CGRect, flipV: Bool) -> [String] {
+    /// 返回 (认到的牌, 质量)。质量 = 每张牌最佳 NCC 之和，只用于「哪个翻转方向更像真牌」的比较。
+    private func ranksInBand(_ cg: CGImage, band: CGRect, flipV: Bool) -> ([String], Float) {
         let W = CGFloat(cg.width)
         let s = W / 1334.0
         let px = CGRect(x: band.minX * s, y: band.minY * s,
                         width: band.width * s, height: band.height * s).integral
         guard px.width > 80, px.height > 50,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
-              let crop = cg.cropping(to: px) else { return [] }
+              let crop = cg.cropping(to: px) else { return ([], -1) }
 
         // 28x34 的牌角窗口映射成 24x24 网格（与出牌模板同一标定）
         let gw = Int(24 * px.width / (28 * s))
@@ -562,7 +630,7 @@ final class CardRecognizer {
         guard gw > 40, gh > 40,
               let grids = buildGrids(crop, width: gw, height: gh,
                                      withBright: true, flipV: flipV)
-        else { return [] }
+        else { return ([], -1) }
         let buf = grids.buf
         let bright = grids.bright
         let stride = gw + 1
@@ -593,7 +661,7 @@ final class CardRecognizer {
                 merged.append(r)
             }
         }
-        guard let span = merged.max(by: { ($0.1 - $0.0) < ($1.1 - $1.0) }) else { return [] }
+        guard let span = merged.max(by: { ($0.1 - $0.0) < ($1.1 - $1.0) }) else { return ([], -1) }
 
         // 2) 簇宽反解张数：宽 = 卡宽 + (N-1)×牌距
         let cellW = 28 * s / 24
@@ -605,6 +673,7 @@ final class CardRecognizer {
         let ranks = played.ranks
         let cnt = ranks.count
         var out: [String] = []
+        var quality: Float = 0
         buf.withUnsafeBufferPointer { bp in
             bright.withUnsafeBufferPointer { wp in
                 played.masked.withUnsafeBufferPointer { mp in
@@ -634,6 +703,7 @@ final class CardRecognizer {
                                     }
                                 }
                             }
+                            quality += max(best, 0)
                             if best >= 0.75 {
                                 out.append(name)
                             } else if bestWhite >= 0.42 {
@@ -645,7 +715,7 @@ final class CardRecognizer {
                 }
             }
         }
-        return out
+        return (out, quality)
     }
 
     // MARK: - 核心匹配
