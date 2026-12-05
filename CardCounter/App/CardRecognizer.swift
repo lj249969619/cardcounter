@@ -452,16 +452,18 @@ final class CardRecognizer {
                 best = max(best, r.score)
                 if dy == 0 { white = r.white }
             }
-            lastJokerWalk.append(white)
-            // v54：加一道"竖着也是白卡"的硬校验。
-            // 只看 36x40 的角标窗口时，手牌左边的头像/气泡也常常够白，
-            // 于是点阵会一路往左补出 3、4 张根本不存在的王（用户这次截图：
-            // 一手 2 张王被记成 4 张，全局剩余王直接变 0）。真牌在竖直方向是
-            // 连续 120px 的白条，头像那种白只是零碎反光，用「最长连续白行」分开。
-            let run = whiteRunBelow(cg, x: roi.minX * W + sx + 4 * s, y: top,
-                                    w: 26 * s, h: 110 * s, flipV: flipV)
-            // 有点数就是数字牌（说明已经走出手牌范围），不是白卡也停
-            if best >= 0.72 || white < 0.55 || run < 28 { break }
+            // v55：改看「槽位顶部 36x12 亮不亮」。
+            // v54 用的是"竖直 110px 里最长连续白行 >= 28 行"，对老皮肤有效，
+            // 但这一版皮肤的王牌左侧竖排印着 JOKER 字母 + 小丑彩绘，竖向白段
+            // 被字母切成好几截，于是**真王也被判死**：用户两张王的截图里，
+            // 手牌 27 张只记成 26 张（25+1），面板「王」多出来一张。
+            // 实测（同一批截图）：真牌顶边 207~211，头像/桌面 36~53，差 4 倍以上，
+            // 而王的字母在牌面中部，压根碰不到顶边那 12px —— 这个特征最稳。
+            let topMean = cardTopMean(cg, x: roi.minX * W + sx + 4 * s, y: top,
+                                      w: 36 * s, h: 12 * s, flipV: flipV)
+            lastJokerWalk.append(topMean)
+            // 有点数就是数字牌（说明已经走出手牌范围），顶边不白就是头像/桌面
+            if best >= 0.72 || topMean < 0.355 || white < 0.35 { break }
             let cx = (sx + 18 * s) / roiW
             out.append(Hit(rank: Deck.joker, score: 0.5, centerX: cx,
                            centerY: hits[0].centerY, gx: 0, gy: 0))
@@ -471,30 +473,19 @@ final class CardRecognizer {
         lastHandJokers = count
     }
 
-    /// v54：一段窄条里「连续白行」的最长长度（单位：网格行，44 行 ≈ 110px）。
-    /// 真牌竖着是白卡，整段都白；头像/桌面只有零星反光，连续段很短。
-    private func whiteRunBelow(_ cg: CGImage, x: CGFloat, y: CGFloat,
-                               w: CGFloat, h: CGFloat, flipV: Bool) -> Int {
+    /// v55：槽位顶部那一小块（36x12）平均亮度（0...1）。
+    /// 真牌顶边是整片白卡，实测 0.81~0.83；头像/桌面/气泡 0.14~0.21。
+    private func cardTopMean(_ cg: CGImage, x: CGFloat, y: CGFloat,
+                             w: CGFloat, h: CGFloat, flipV: Bool) -> Float {
         let px = CGRect(x: x, y: y, width: w, height: h).integral
         guard px.minX >= 0, px.minY >= 0,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
               let crop = cg.cropping(to: px),
-              let g = buildGrids(crop, width: 10, height: 44, withBright: true, flipV: flipV)
+              let g = buildGrids(crop, width: 8, height: 6, withBright: false, flipV: flipV)
         else { return 0 }
-        var best = 0, cur = 0
-        g.bright.withUnsafeBufferPointer { bp in
-            guard let b = bp.baseAddress else { return }
-            for j in 0..<44 {
-                let n = Float(rectSum(b, 11, 0, j, 10, 1)) / 10
-                if n >= 0.5 {
-                    cur += 1
-                    if cur > best { best = cur }
-                } else {
-                    cur = 0
-                }
-            }
-        }
-        return best
+        var sum: Float = 0
+        for v in g.buf { sum += v }
+        return sum / Float(g.buf.count)
     }
 
     /// v53：在一个指定像素位置上把 14 个点数各打一次分，返回最佳点数 / 分数 / 白占比。
@@ -666,6 +657,31 @@ final class CardRecognizer {
         // 2) 簇宽反解张数：宽 = 卡宽 + (N-1)×牌距
         let cellW = 28 * s / 24
         let clusterW = CGFloat(span.1 - span.0 + 1) * cellW
+
+        // v55 硬校验 1：一张牌就是 88px 宽。
+        // v53 只要有一簇白列就当"这里有牌"，于是左家牌堆的亮边、读秒/剩余张数
+        // 角标的窄白条都会被当成 1 张牌；认不出点数就走"记王"兜底 ——
+        // 用户报的「没出牌却识别出一张」就是这么来的。窄于 70px 直接判空。
+        guard clusterW >= 70 * s else { return ([], -1) }
+
+        // v55 硬校验 2：牌竖着是 110px 连续白卡，同时把「牌顶行」量出来。
+        //  · 读秒数字/剩余角标在带内只占 50~60px，过不了这一关；
+        //  · 出牌动画会把牌抬高 5~10px，旧代码只搜「带顶 +1..4 格」，
+        //    实测 6♣ 就是因为差了这 9px 拿到 0.48 而被记成王的。
+        let spanW = span.1 - span.0 + 1
+        var whiteRows = 0
+        var topRow = -1
+        bright.withUnsafeBufferPointer { bp in
+            guard let b = bp.baseAddress else { return }
+            for j in 0..<gh {
+                let n = Float(rectSum(b, stride, span.0, j, spanW, 1)) / Float(spanW)
+                if n >= 0.45 { whiteRows += 1 }
+                if topRow < 0, n >= 0.5 { topRow = j }
+            }
+        }
+        guard CGFloat(whiteRows) * (34 * s / 24) >= 85 * s else { return ([], -1) }
+        let cardTop = max(0, topRow)
+
         var n = Int(((clusterW - playedCardW * s) / (playedPitch * s)).rounded()) + 1
         n = max(1, min(n, 20))
 
@@ -685,9 +701,10 @@ final class CardRecognizer {
                             var best: Float = -9
                             var name = ""
                             var bestWhite: Float = 0
-                            for dy in 1...4 {
-                                for dx in -4...4 {
-                                    let xx = cx + dx, yy = dy
+                            // v55：纵向按「量出来的牌顶行」搜（-1..3 格），横向放宽到 ±7 格
+                            for dy in -1...3 {
+                                for dx in -7...7 {
+                                    let xx = cx + dx, yy = cardTop + dy
                                     guard xx >= 0, yy >= 0,
                                           xx + 24 <= gw, yy + 24 <= gh else { continue }
                                     // 只可能印在牌面白底上：先挡掉桌面/牌背/气泡
@@ -706,7 +723,7 @@ final class CardRecognizer {
                             quality += max(best, 0)
                             if best >= 0.75 {
                                 out.append(name)
-                            } else if bestWhite >= 0.42 {
+                            } else if bestWhite >= 0.48 {
                                 // 是张牌，却对不上任何点数 —— 王
                                 out.append(Deck.joker)
                             }
