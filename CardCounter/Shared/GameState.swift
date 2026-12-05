@@ -22,6 +22,8 @@ final class GameState: ObservableObject {
     /// v40：悬浮窗底部的诊断行（帧数/尺寸/手牌张数/分数/出牌命中数）。
     /// 出问题时用户截一张悬浮窗的图，就能立刻分辨是"没收到帧"还是"模板没匹配上"。
     @Published var dbg: String = ""
+    /// v54：第二行诊断（手牌补王的槽位白占比 / 出牌各座位分数），塞不进第一行
+    @Published var dbg2: String = ""
     /// v49 诊断：录屏帧里的"手牌区"缩略条。认不出手牌时挂上去，
     /// 让用户截一张悬浮窗就能看出"录屏到底有没有把手牌送过来"。
     @Published var handStrip: UIImage?
