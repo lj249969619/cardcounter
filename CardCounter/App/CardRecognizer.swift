@@ -177,7 +177,9 @@ final class CardRecognizer {
     /// v54 诊断：手牌里数字牌 / 王的张数（总张数 = 两者之和）
     private(set) var lastHandNumeric = 0
     private(set) var lastHandJokers = 0
-    /// v54 诊断：补王时往左走的 4 个槽位的白占比（停在哪个槽一眼可见）
+    /// v57 诊断：其中由「王角标模板」直接认出来的张数（其余是点阵兜底补的）
+    private(set) var lastTemplJokers = 0
+    /// v54 诊断：补王时往左走的 4 个槽位的顶部白占比（停在哪个槽一眼可见）
     private(set) var lastJokerWalk: [Float] = []
 
     /// v56：帧的方向判定变了（0° / ±90° / 180° 互换）时调用。
@@ -364,12 +366,19 @@ final class CardRecognizer {
             }
         }
 
-        // v53：王 = 点阵上缺的那个槽，不再给王做模板
-        lastHandJokers = 0
+        // v57：王 现在有了自己的角标模板（hand_templates.json 里的 "王" / "王|2"），
+        // 大王（彩绘小丑）和小王（线稿小丑）各一份，实测命中分 0.89~0.94，
+        // 与最近的点数模板（0.04~0.25）拉开 4 倍以上，不再靠"缺哪个槽"去猜。
+        // 点阵补王只作为兜底：当王被左侧头像压住、模板认不出来时仍然按白条补。
+        let templJokers = bestHits.reduce(0) { $0 + ($1.rank == Deck.joker ? 1 : 0) }
+        lastHandJokers = templJokers
+        lastTemplJokers = templJokers
         lastJokerWalk = []
         if let f = bestFlip {
+            // 兜底补王不能无限补：整副 108 张四人平摊，一手最多 27 张
+            let room = min(4, max(0, 27 - bestHits.count))
             handJokersByLattice(image: image, roi: bestROI, flipV: f, hits: bestHits,
-                                into: &bestHits)
+                                limit: room, into: &bestHits)
         }
         lastHandNumeric = max(0, bestHits.count - lastHandJokers)
 
@@ -393,21 +402,23 @@ final class CardRecognizer {
         return bestHits.sorted { $0.centerX < $1.centerX }.map { $0.rank }
     }
 
-    /// v53：手牌里的王 —— 点阵上「缺的那个槽」。
+    /// v57：手牌里的王 —— **两条路**，模板优先、点阵兜底。
     ///
-    /// 手牌是等距排开的一条，点数字形只会出现在槽位上；王在角标上没有点数，
-    /// 任何点数模板都给不出高分（实测最高 0.36~0.45，真牌 0.93~0.98）。
-    /// 所以：先用命中的 x 拟合等距点阵（带离群点剔除），再沿着点阵往左走
-    /// （这游戏的王总排在整手牌最左），槽里是白卡却没有点数 -> 王。
+    /// 第一条（主）：v57 给王做了自己的角标模板（`hand_templates.json` 里的
+    /// "王" = 彩绘小丑版、"王|2" = 线稿小丑版），王跟数字牌一样被 `match()`
+    /// 直接认出来，命中分 0.89~0.94，而同一窗口里最近的点数模板只有 0.04~0.25。
+    /// 这类"把王也当成一个点数"的做法比以前所有几何猜法都稳。
     ///
-    /// v50 的旧实现是"第一个角标左边还空着一整个牌宽就补一张"，它有两个硬伤：
-    ///  · 牌距用相邻间距的中位数，而两侧头像/气泡的误命中会把中位数带偏；
-    ///  · 拿手牌区最左白列当牌边，可最左边其实是头像的白边，不是牌边。
-    /// 实测 1 手 27 张（2 张王）时一张都补不出来，用户看到的就是"手牌王不识别"。
-    /// 现在不看牌边，只看点阵和角标本身，换皮肤/换字号都不退化。
+    /// 第二条（兜底）：王被左侧头像压住、模板给不出分时，才回到点阵。
+    /// 手牌是等距排开的一条，点数字形只会出现在槽位上；先用命中的 x 拟合等距点阵
+    /// （带离群点剔除），再沿着点阵往左走（这游戏的王总排在整手牌最左），
+    /// 槽里是「竖着一条白卡」却没有点数 -> 王。
+    ///
+    /// v57 把槽位判据从「顶部平均灰度」换成「白像素占比 + 整体白占比」：
+    /// 平均灰度会被中性灰的桌面/气泡骗过（实测桌面也有 0.55），白占比不会。
     private func handJokersByLattice(image: UIImage, roi: CGRect, flipV: Bool,
-                                     hits: [Hit], into out: inout [Hit]) {
-        guard hits.count >= 8, let cg = image.cgImage else { return }
+                                     hits: [Hit], limit: Int, into out: inout [Hit]) {
+        guard limit > 0, hits.count >= 8, let cg = image.cgImage else { return }
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
         let s = W / 1334.0
         let roiW = roi.width * W
@@ -451,7 +462,7 @@ final class CardRecognizer {
         var count = 0
         var sx = x0 - pitch
         lastJokerWalk = []
-        while count < 4, sx > 0 {
+        while count < limit, count < 4, sx > 0 {
             // 角标的 y 允许上下晃 4px（发牌动画/选中上弹都会让整条手牌轻微位移），
             // 取几个位置里的最高分：宁可"像数字"也不冤枉记成王
             var best: Float = -9
@@ -463,41 +474,48 @@ final class CardRecognizer {
                 best = max(best, r.score)
                 if dy == 0 { white = r.white }
             }
-            // v55：改看「槽位顶部 36x12 亮不亮」。
-            // v54 用的是"竖直 110px 里最长连续白行 >= 28 行"，对老皮肤有效，
-            // 但这一版皮肤的王牌左侧竖排印着 JOKER 字母 + 小丑彩绘，竖向白段
-            // 被字母切成好几截，于是**真王也被判死**：用户两张王的截图里，
-            // 手牌 27 张只记成 26 张（25+1），面板「王」多出来一张。
-            // 实测（同一批截图）：真牌顶边 207~211，头像/桌面 36~53，差 4 倍以上，
-            // 而王的字母在牌面中部，压根碰不到顶边那 12px —— 这个特征最稳。
-            let topMean = cardTopMean(cg, x: roi.minX * W + sx + 4 * s, y: top,
-                                      w: 36 * s, h: 12 * s, flipV: flipV)
-            lastJokerWalk.append(topMean)
-            // 有点数就是数字牌（说明已经走出手牌范围），顶边不白就是头像/桌面
-            if best >= 0.72 || topMean < 0.355 || white < 0.35 { break }
+            // v57：判据从「顶部平均亮度」换成「白像素占比」。
+            // v55 用的是顶边 36x12 的平均灰度：桌面/气泡那种中性灰也有 0.55 的亮度，
+            // 于是这一个槽位（左侧头像右缘）被当成第二张王 —— 用户这帧 手28=26+2，
+            // 实际 27=26+1，面板「王」少记一张。
+            // 白像素占比（灰度 > 158）把两者彻底分开，同一帧实测：
+            //   数字牌  顶部 0.74~0.99 / 整个角标窗 0.73~0.83
+            //   真王    顶部 0.93      / 整个角标窗 0.61
+            //   头像    顶部 0.00      / 整个角标窗 0.26~0.34
+            // 再叠加"角标窗整体也要够白"，两头都留了安全余量。
+            let bands = slotWhiteBands(cg, x: roi.minX * W + sx + 4 * s, y: top,
+                                       w: 34 * s, h: 150 * s, flipV: flipV)
+            lastJokerWalk.append(bands.top)
+            if best >= 0.72 || bands.top < 0.55 || bands.all < 0.40 || white < 0.30 { break }
             let cx = (sx + 18 * s) / roiW
             out.append(Hit(rank: Deck.joker, score: 0.5, centerX: cx,
                            centerY: hits[0].centerY, gx: 0, gy: 0))
             count += 1
             sx -= pitch
         }
-        lastHandJokers = count
+        lastHandJokers += count
     }
 
-    /// v55：槽位顶部那一小块（36x12）平均亮度（0...1）。
-    /// 真牌顶边是整片白卡，实测 0.81~0.83；头像/桌面/气泡 0.14~0.21。
-    private func cardTopMean(_ cg: CGImage, x: CGFloat, y: CGFloat,
-                             w: CGFloat, h: CGFloat, flipV: Bool) -> Float {
+    /// v57：槽位的两个白占比 —— 顶部 12px（牌沿必须整片白卡）与整个角标窗。
+    /// 数字牌和王牌都有"一条竖直白条"，头像/气泡/桌面没有；
+    /// 用白像素占比而不是平均灰度，中性灰的桌面纹理不会再骗过阈值。
+    private func slotWhiteBands(_ cg: CGImage, x: CGFloat, y: CGFloat,
+                                w: CGFloat, h: CGFloat, flipV: Bool) -> (top: Float, all: Float) {
         let px = CGRect(x: x, y: y, width: w, height: h).integral
         guard px.minX >= 0, px.minY >= 0,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
               let crop = cg.cropping(to: px),
-              let g = buildGrids(crop, width: 8, height: 6, withBright: false, flipV: flipV)
-        else { return 0 }
-        var sum: Float = 0
-        for v in g.buf { sum += v }
-        return sum / Float(g.buf.count)
+              let g = buildGrids(crop, width: 12, height: 24, withBright: true, flipV: flipV)
+        else { return (0, 0) }
+        var top: Float = 0, all: Float = 0
+        g.bright.withUnsafeBufferPointer { bp in
+            guard let b = bp.baseAddress else { return }
+            top = Float(rectSum(b, 13, 0, 0, 12, 2)) / 24
+            all = Float(rectSum(b, 13, 0, 0, 12, 24)) / 288
+        }
+        return (top, all)
     }
+
 
     /// v53：在一个指定像素位置上把 14 个点数各打一次分，返回最佳点数 / 分数 / 白占比。
     /// 只裁 36x40 的小块，一次网格化 24x24，几万次乘加 —— 手牌只在锁定时跑，够用。
