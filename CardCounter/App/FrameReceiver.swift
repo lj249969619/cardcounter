@@ -436,7 +436,7 @@ final class FrameReceiver: ObservableObject {
         }
         // v58 诊断：第一行 = 版本/方向/帧号/手牌构成(数字+王)/补王/三家出牌；第二行 = 槽位白占比 + 出牌分数
         // 手牌写成 "26=26+0"（总数=数字+王）：分不清是"少数了一张"还是"多记了王"时一眼定位。
-        let dbg = "v59 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
+        let dbg = "v61 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
             + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
             + " 王模\(recognizer.lastTemplJokers)"
             + (handReadFailed ? " 读失!" : "")

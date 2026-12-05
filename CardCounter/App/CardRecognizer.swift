@@ -721,13 +721,14 @@ final class CardRecognizer {
         guard CGFloat(whiteRows) * (34 * s / 24) >= 85 * s else { return ([], -1) }
         let cardTop = max(0, topRow)
 
-        // v60：几何关卡过了，再要一张"颜色"通行证。
+        // v61：几何关卡过了，再要一张"颜色"通行证。
         // 上面的白行/白列只看灰度（>158 就算白），而结算面板的橙金横条
-        // （#E8A33D → 灰度 232*0.299+163*0.587+61*0.114 ≈ 172）也是"亮"的，
-        // 整块面板会被当成一叠白卡；逐张对不上任何点数，就走"记王"兜底 ——
+        // （#E8A33D → 灰度 172）也是"亮"的，整块面板会被当成一叠白卡；
+        // 逐张对不上任何点数，就走"记王"兜底 ——
         // 用户看到的「结算时右家凭空一张王」就是这么来的。
-        // 牌面是中性白（R≈G≈B，饱和度≈0），UI 面板是饱和色，这一步把后者整块否掉。
-        guard let satGrid = buildSatGrid(crop, width: gw, height: gh, flipV: flipV)
+        // 这里数的是"亮且中性"(R≈G≈B)的像素：牌面白底占比很高，
+        // 橙金面板/按钮全是饱和色，中性白只有 0.01~0.04。
+        guard let nbGrid = buildNeutralGrid(crop, width: gw, height: gh, flipV: flipV)
         else { return ([], -1) }
 
         var n = Int(((clusterW - playedCardW * s) / (playedPitch * s)).rounded()) + 1
@@ -742,7 +743,7 @@ final class CardRecognizer {
             bright.withUnsafeBufferPointer { wp in
                 played.masked.withUnsafeBufferPointer { mp in
                     played.maskedN.withUnsafeBufferPointer { np in
-                      satGrid.withUnsafeBufferPointer { sp in
+                      nbGrid.withUnsafeBufferPointer { sp in
                         guard let base = bp.baseAddress, let B = wp.baseAddress,
                               let M = mp.baseAddress, let N = np.baseAddress,
                               let S = sp.baseAddress else { return }
@@ -750,29 +751,25 @@ final class CardRecognizer {
                             let cx = span.0 + Int((CGFloat(k) * playedPitch * s / cellW).rounded())
                             var best: Float = -9
                             var name = ""
-                            var bestWhite: Float = 0
+                            var bestNb: Float = 0
                             // v55：纵向按「量出来的牌顶行」搜（-1..3 格），横向放宽到 ±7 格
                             for dy in -1...3 {
                                 for dx in -7...7 {
                                     let xx = cx + dx, yy = cardTop + dy
                                     guard xx >= 0, yy >= 0,
                                           xx + 24 <= gw, yy + 24 <= gh else { continue }
-                                    // 只可能印在牌面白底上：先挡掉桌面/牌背/气泡
-                                    let white = Float(rectSum(B, stride, xx + 2, yy, 16, 24)) / 384
-                                    if white < 0.42 { continue }
-                                    // v60：这块"白"必须是中性白。橙金面板、按钮、牌背的
-                                    // 饱和度都在 0.5 以上，牌面白只有 0.02~0.05。
-                                    let sat = Float(rectSum(S, stride, xx + 2, yy, 16, 24)) / 384
-                                    // 0.45 这条线是量出来的：橙金面板≈0.9，
-                                    // 红桃/方块这种红牌角标（红数字+红花色）≈0.25~0.35，
-                                    // 留出余量，宁可漏掉一点 UI，也不能误杀红牌。
-                                    if sat > 0.45 { continue }
+                                    // 只可能印在牌面白底上：中性亮占比不够就跳过。
+                                    // v61：这一条同时替代了旧的「白>=0.42」和「饱和<=0.45」。
+                                    // 实测红桃/方块角标的饱和占比 0.43~0.50（旧阈值 0.45 会误杀），
+                                    // 但中性白仍有 0.55+；橙金面板只有 0.01~0.04。
+                                    let nb = Float(rectSum(S, stride, xx + 2, yy, 16, 24)) / 384
+                                    if nb < 0.32 { continue }
                                     for t in 0..<cnt {
                                         let s1 = nccCols(base, gw, xx, yy, M + t * 576, 2, 18)
                                         let s2 = nccCols(base, gw, xx, yy, N + t * 576, 2, 16)
                                         let sc = s1 > s2 ? s1 : s2
                                         if sc > best {
-                                            best = sc; name = ranks[t]; bestWhite = white
+                                            best = sc; name = ranks[t]; bestNb = nb
                                         }
                                     }
                                 }
@@ -780,15 +777,13 @@ final class CardRecognizer {
                             quality += max(best, 0)
                             if best >= 0.75 {
                                 out.append(name)
-                            } else if bestWhite >= 0.52, best < 0.55 {
+                            } else if bestNb >= 0.50, best < 0.55 {
                                 // 是张牌，却对不上任何点数 —— 王。
-                                // v60：门槛 0.48→0.52，并要求点数最佳分 <0.55
-                                // （实测真王对点数模板最高 0.44）：既能认王，
-                                // 又不会让"半张脸的 UI"占一个王位。
+                                // （出牌模板已含王的角标，这里只是兜底）
                                 out.append(Deck.joker)
                             }
                         }
-                      }
+                    }
                     }
                 }
             }
@@ -1223,12 +1218,17 @@ final class CardRecognizer {
         return (buf, integral, bright)
     }
 
-    /// v60：彩色"有色像素"积分图。灰度看不出颜色，而结算面板、按钮、牌背
-    /// 这些"很亮但很花"的东西，在灰度上和白卡完全没有区别（橙金色 #E8A33D 的
-    /// 灰度是 172，比白卡的 250 只低一点，仍然过 158 的白阈值）。
-    /// 这里统计每个像素 R/G/B 极差 > 46（≈0.18）的个数做成积分图，
-    /// 窗口里"有色占比"一高，就说明那不是牌面。
-    private func buildSatGrid(_ cg: CGImage, width: Int, height: Int, flipV: Bool) -> [Int32]? {
+    /// v61：「中性白」积分图 —— 灰度亮（>158）**且** 颜色不花（R/G/B 极差<=46）的像素个数。
+    ///
+    /// v60 用的是反过来的判据：「有色像素占比 >0.45 就否掉」。这个方向是错的：
+    /// 红桃/方块的点数和花色本身就是高饱和的红，一个 16x24 的角标窗口里
+    /// 实测"有色占比"是 0.43~0.50（离 0.45 只差一点点），真机再做一次 P3→DeviceRGB
+    /// 的色彩转换，红牌就整张过不了门 —— 用户看到的「开局几手一张都不认、
+    /// 后面只认黑牌」就是这么来的（红牌全灭，黑牌 0.05 轻松过）。
+    ///
+    /// 正着数就稳了：牌面白底是"亮且中性"，红牌窗口里仍占 0.55 以上；
+    /// 而橙金结算面板/按钮的亮像素全是饱和色，中性白只有 0.01~0.04。
+    private func buildNeutralGrid(_ cg: CGImage, width: Int, height: Int, flipV: Bool) -> [Int32]? {
         let bytesPerRow = width * 4
         guard let ctx = CGContext(data: nil, width: width, height: height,
                                   bitsPerComponent: 8, bytesPerRow: bytesPerRow,
@@ -1239,7 +1239,7 @@ final class CardRecognizer {
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         guard let data = ctx.data else { return nil }
         let p = data.assumingMemoryBound(to: UInt8.self)
-        var sat = [Int32](repeating: 0, count: (width + 1) * (height + 1))
+        var nb = [Int32](repeating: 0, count: (width + 1) * (height + 1))
         let stride = width + 1
         for j in 0..<height {
             // 与灰度网格同一翻转约定（真机上 ctx.draw 出来的行是倒的）
@@ -1251,11 +1251,12 @@ final class CardRecognizer {
                 let o = srcRow + i * 4
                 let r = Int32(p[o]), g = Int32(p[o + 1]), b = Int32(p[o + 2])
                 let mx = max(r, max(g, b)), mn = min(r, min(g, b))
-                if mx - mn > 46 { rowSum += 1 }
-                sat[gRow + i + 1] = sat[gPrev + i + 1] + rowSum
+                // 亮 + 中性 = 牌面白底；亮 + 饱和 = 橙金 UI，不算
+                if mx > 158 && mx - mn <= 46 { rowSum += 1 }
+                nb[gRow + i + 1] = nb[gPrev + i + 1] + rowSum
             }
         }
-        return sat
+        return nb
     }
 
     /// CGImage -> 网格灰度（0...1，不归一化），用于帧间像素差。
