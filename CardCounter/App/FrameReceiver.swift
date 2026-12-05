@@ -471,7 +471,8 @@ final class FrameReceiver: ObservableObject {
             // v49 诊断：认不出手牌时，把"扩展真正送来的手牌区"缩成一条 288x22 的条画进悬浮窗。
             // 如果条上是牌（白块），说明帧没问题、是匹配参数不对；条上全是桌面纹理，
             // 说明录屏根本没把这块画面送过来（或画面整体偏移/缩放）。
-            if hand.count < 12 {
+            // v59：调试关掉时连缩略条都不生成（每帧裁剪+缩放是这个开关唯一的开销）
+            if Config.debugOverlay && hand.count < 12 {
                 self.state.handStrip = Self.strip(image, roi: self.recognizer.lastHandROI)
             } else {
                 self.state.handStrip = nil

@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1,2"
+    TARGETED_DEVICE_FAMILY: "1"
 
 targets:
   CardCounter:
@@ -19,6 +19,9 @@ targets:
       - path: CardCounter/App
       - path: CardCounter/Shared
     resources:
+      # App 图标（v59 新增）。xcassets 必须放 resources，否则不进 Assets.car，
+      # 桌面显示的就是系统那个灰色占位方框。
+      - path: CardCounter/Assets.xcassets
       - path: CardCounter/Shared/hand_templates.json
       - path: CardCounter/Shared/played_templates.json
       - path: CardCounter/Shared/joker_templates.json
@@ -29,7 +32,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.cardcounter
         INFOPLIST_FILE: CardCounter/Info.plist
         ENTITLEMENTS_FILE: CardCounter/CardCounter.entitlements
-        DISPLAY_NAME: 记牌器
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DISPLAY_NAME: CardCnt
         SUPPORTED_PLATFORMS: iphoneos iphonesimulator
     dependencies:
       - target: BroadcastExtension

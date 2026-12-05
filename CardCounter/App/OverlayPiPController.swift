@@ -149,48 +149,65 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
     /// 把当前记牌状态画成一张紧凑的记牌器图（点数横排 + 每格张数，与游戏顶部记牌器同款），推给 PiP 显示层
     private func render() {
         guard let state = state else { return }
-        // 悬浮窗再缩小：380x76 -> 300x60（用户反馈挡住上家的牌）
-        // v40：高度 +10，底部留一行诊断（帧数/尺寸/手牌/分数/出牌命中）
-        // v49：认不出手牌时再多 26px，画一条"录屏帧里的手牌区"缩略条
-        let hasStrip = state.handStrip != nil
-        // v54：多一行诊断（补王槽位 / 出牌分数），高度再 +10
-        let size = CGSize(width: 300, height: hasStrip ? 106 : 80)
+        // 悬浮窗尺寸：300x80 —— 再大就挡住上家的牌（用户实测的边界）
+        // v59：调试区（两行诊断 + 手牌缩略条）默认关闭，高度固定 80pt，
+        // 空出来的 26pt 全部让给字号，点数表才看得清。
+        // 调试开关打开时才加高（表格 0~77 + 两行诊断 + 缩略条），平时固定 80。
+        let hasStrip = Config.debugOverlay && state.handStrip != nil
+        let size = CGSize(width: 300,
+                          height: Config.debugOverlay ? (hasStrip ? 132 : 106) : 80)
         // 与游戏自带记牌器一致：从大到小 2 A K Q J 10 9 8 7 6 5 4 3；
         // v50：王合成一列（4 张）放在最左边（用户要求："王 4 张一列，放到 2 的左边"）
         let displayRanks = [Deck.joker, "2", "A", "K", "Q", "J", "10", "9", "8", "7", "6", "5", "4", "3"]
-        let cellW: CGFloat = 18
-        let x0: CGFloat = 18
-        let labelY: CGFloat = 2
+        // v59：字号整体放大（表头 7.5→10，数字 9→13，标签 10→12）。
+        // 14 列铺满 300pt：x0=20、列宽 19 → 最右列右缘 286，两侧留白均匀。
+        let cellW: CGFloat = 19
+        let x0: CGFloat = 20
+        let labelY: CGFloat = 3
         // v47：四人两帮。第二行"上"= 对家（正上方那家），这正是用户要盯的一栏。
         // 我方不显示（不识别我方出牌，剩余里已按开局手牌扣过）。
-        let rowY: [CGFloat] = [11, 23, 35, 47]
+        // v59：表头占 0~16，四行数字从 17 起、行距 15，最后一行落到 77（总高 80）。
+        let rowY: [CGFloat] = [17, 32, 47, 62]
         let rowNames = ["", "上", "左", "右"]
         let rowSeats: [Seat?] = [nil, .partner, .left, .right]
         let center = NSMutableParagraphStyle()
         center.alignment = .center
-        // 关键修复（黑屏真凶）：UIGraphicsImageRenderer 默认按主屏幕倍率（2x/3x）输出，
-        // JPEG 实际像素与格式描述声明不符会导致 VideoToolbox 解码失败、PiP 永远黑屏。强制 scale=1。
+        // v59：2 倍像素渲染。以前 scale=1（300x80 的位图被 PiP 放大到屏幕上的
+        // 四五百点宽，等于拿 1 倍图放大，笔画全糊），现在按 2x 出图（600x160），
+        // 显示层按实际像素尺寸声明格式，解码后放大也锐利。
+        // 注意：scale 本身不是黑屏的原因 —— 格式描述写成 300x80 而 JPEG 是 600x160
+        // 那次才是（像素与声明不符会让 VideoToolbox 解不出帧），所以下面两处必须一致。
+        let pxScale: CGFloat = 2
         let rfmt = UIGraphicsImageRendererFormat()
-        rfmt.scale = 1
+        rfmt.scale = pxScale
         rfmt.opaque = true
         let image = UIGraphicsImageRenderer(size: size, format: rfmt).image { ctx in
             // 必须完全不透明：JPEG 无 alpha 通道，半透明底色合成后可能输出纯黑帧
             UIColor(red: 0.04, green: 0.09, blue: 0.18, alpha: 1.0).setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
             // 标题行已去掉（用户要求），只留牌面表格
+            // v59：表头（王 2 A K Q…）和下面的数字必须一眼分得开 ——
+            // 以前表头是 7.5pt 浅灰、紧贴第一行数字，在悬浮窗里糊成一片。
+            // 现在：表头单独占一条略亮的底 + 淡青色 10pt 字 + 1pt 分隔线，
+            // 数字行是 13pt 粗体（剩余黄、三家白），色/字号/底色三重区分。
+            UIColor(red: 0.11, green: 0.18, blue: 0.31, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 16))
+            UIColor(white: 1.0, alpha: 0.14).setFill()
+            ctx.fill(CGRect(x: 0, y: 16, width: size.width, height: 1))
             // 点数表头（横排对齐）
             for (i, r) in displayRanks.enumerated() {
                 let label = r
-                (label as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: labelY, width: cellW, height: 10),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 7.5),
-                                     .foregroundColor: UIColor.lightGray, .paragraphStyle: center])
+                (label as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: labelY, width: cellW, height: 12),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .medium),
+                                     .foregroundColor: UIColor(red: 0.62, green: 0.82, blue: 0.98, alpha: 1),
+                                     .paragraphStyle: center])
             }
             // 第一行=全局剩余（黄色数字，无标签）；后三行=上/左/右各点数出了几张（单字标签，只记张数）
             for (row, name) in rowNames.enumerated() {
                 let y = rowY[row]
                 if !name.isEmpty {
-                    (name as NSString).draw(in: CGRect(x: 1, y: y - 1, width: 18, height: 12),
-                        withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .bold),
+                    (name as NSString).draw(in: CGRect(x: 0, y: y + 1, width: 19, height: 14),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 12, weight: .bold),
                                          .foregroundColor: UIColor.white])
                 }
                 let counts = rowSeats[row].map { state.playedCounts(seat: $0) } ?? [:]
@@ -214,20 +231,24 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
                     } else {
                         color = .white
                     }
-                    (text as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: y, width: cellW, height: 11),
-                        withAttributes: [.font: UIFont.systemFont(ofSize: 9, weight: .semibold),
+                    // 13pt 粗体：PiP 里要能被一眼扫到（张数最多两位数，19pt 格子放得下）
+                    (text as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: y, width: cellW, height: 15),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 13, weight: .bold),
                                          .foregroundColor: color, .paragraphStyle: center])
                 }
             }
+            // v59：整块调试区（诊断两行 + 手牌缩略条）默认不画，见 Config.debugOverlay。
+            // 代码保留在这里，开关一开就原样恢复，方便以后排查。
+            if Config.debugOverlay {
             // v40：底部诊断行。F=已处理帧数（0 说明没收到录屏帧）、后面是帧尺寸、
             // 手=识别到的手牌张数、分=手牌最高 NCC（<0.6 说明画面/模板不对）、出=出牌命中数。
             if !state.dbg.isEmpty {
-                (state.dbg as NSString).draw(in: CGRect(x: 2, y: 59, width: size.width - 4, height: 10),
+                (state.dbg as NSString).draw(in: CGRect(x: 2, y: 82, width: size.width - 4, height: 10),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 7),
                                      .foregroundColor: UIColor(white: 0.62, alpha: 1)])
             }
             if !state.dbg2.isEmpty {
-                (state.dbg2 as NSString).draw(in: CGRect(x: 2, y: 68, width: size.width - 4, height: 10),
+                (state.dbg2 as NSString).draw(in: CGRect(x: 2, y: 93, width: size.width - 4, height: 10),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 7),
                                      .foregroundColor: UIColor(white: 0.55, alpha: 1)])
             }
@@ -235,16 +256,18 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
             // 有白卡 = 帧没问题；全是桌面纹理 = 录屏没送这块画面/画面整体偏移。
             if let strip = state.handStrip {
                 UIColor(white: 0.25, alpha: 1).setFill()
-                ctx.fill(CGRect(x: 1, y: 79, width: size.width - 2, height: 26))
-                strip.draw(in: CGRect(x: 2, y: 81, width: size.width - 4, height: 22))
+                ctx.fill(CGRect(x: 1, y: 104, width: size.width - 2, height: 26))
+                strip.draw(in: CGRect(x: 2, y: 106, width: size.width - 4, height: 22))
+            }
             }
         }
 
-        // 关键修复：PiP 的 displayLayer 只可靠支持压缩帧（JPEG/H.264）。
-        // 之前用未压缩 CVPixelBuffer + host clock 的绝对 PTS，layer 实际不渲染，
-        // 导致 isPictureInPicturePossible 永远 false、悬浮窗不出现。
+        // 关键：JPEG 是压缩帧（PiP 的 displayLayer 只可靠支持压缩帧）。
+        // v59：格式描述必须写**实际像素**尺寸（300x80 pt × 2 = 600x160 px），
+        // 写错（声明 300x80 而数据是 600x160）VideoToolbox 解不出帧，悬浮窗就是黑屏。
+        let pxSize = CGSize(width: size.width * pxScale, height: size.height * pxScale)
         guard let jpeg = image.jpegData(compressionQuality: 0.8),
-              let sample = sampleBufferFromJPEG(jpeg, size: size) else {
+              let sample = sampleBufferFromJPEG(jpeg, size: pxSize) else {
             onStatus?("帧编码失败")
             return
         }

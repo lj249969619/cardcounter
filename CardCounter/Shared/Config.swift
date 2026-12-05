@@ -14,6 +14,12 @@ enum Config {
     /// 停止录屏请求：主 App 写入此文件，扩展读到后自行结束广播（iOS 无公开 API 从 App 端停止录屏）
     static var stopRequestURL: URL? { container?.appendingPathComponent("stop_request.txt") }
 
+    /// v59：悬浮窗调试区（两行诊断文字 + 手牌缩略条）总开关。
+    /// 默认 false —— 正式用的时候悬浮窗只剩点数表，干净、字号能放大。
+    /// 以后要排查（方向锁错 / 手牌读不出 / 出牌漏记）把它改成 true 重新构建即可，
+    /// 诊断字符串的生成代码全部保留在 FrameReceiver 里，不需要改任何逻辑。
+    static let debugOverlay = false
+
     // Darwin 通知名
     static let frameNotification = "com.example.cardcounter.newframe"
     /// 扩展启动心跳：主 App 据此显示"扩展已启动"，区分"没用扩展录"与"扩展启动即崩"
