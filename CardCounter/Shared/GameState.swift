@@ -81,6 +81,20 @@ final class GameState: ObservableObject {
     private var emptyHandFrames = 0
     private var lowHandFrames = 0
 
+    /// v60：这一局还能记几张"王"。
+    /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
+    /// 出牌区的王没有角标模板，只能靠"白底、但对不上任何点数"来推断，
+    /// 偶尔会把结算面板/按钮之类的东西算成一张（用户看到「右家凭空一张王」）。
+    /// 用全局 4 张这个硬约束兜住：记满就不再收，剩余数永远不会被算穿。
+    private var jokerRoom: Int {
+        let mine = (initialHand.isEmpty ? currentHand : initialHand).filter { $0 == Deck.joker }.count
+        var used = mine
+        for seat in Seat.allCases where seat != .selfPlayer {
+            used += (plays[seat] ?? []).filter { $0.rank == Deck.joker }.count
+        }
+        return max(0, 4 - used)
+    }
+
     func newGame() {
         initialHand = []
         currentHand = []
@@ -246,6 +260,7 @@ final class GameState: ObservableObject {
         for r in sig {
             let already = plays[seat, default: []].reduce(0) { $0 + ($1.rank == r ? 1 : 0) }
             guard already < maxPerRankPerSeat else { continue }
+            if r == Deck.joker && jokerRoom <= 0 { continue }   // v60：王记满 4 张为止
             plays[seat, default: []].append(
                 PlayEvent(time: time, rank: r, confidence: confidence, seat: seat)
             )
@@ -356,6 +371,8 @@ final class GameState: ObservableObject {
                 for r in sig {
                     let already = plays[seat, default: []].reduce(0) { $0 + ($1.rank == r ? 1 : 0) }
                     guard already < maxPerRankPerSeat else { continue }
+                    // v60：王只有 4 张，记满就丢（推测出来的王最容易多记）
+                    if r == Deck.joker && jokerRoom <= 0 { continue }
                     plays[seat, default: []].append(
                         PlayEvent(time: time, rank: r,
                                   confidence: confidence[seat] ?? 0, seat: seat)
