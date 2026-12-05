@@ -326,10 +326,18 @@ final class FrameReceiver: ObservableObject {
             let a = plays[s] ?? []
             return a.isEmpty ? "-" : a.joined(separator: "")
         }
-        // v49：raw 尺寸 / 帧龄 / 尺度一起打出来 —— 下次再出错，一张截图就能定位是哪一环
-        let dbg = "v53 \(orientationTag) \(recognizer.flipTag) F\(frameIndex) \(rawDims == dims ? dims : "\(rawDims)>\(dims)")"
-            + " \(ageStr)s 手\(hand.count) 分\(String(format: "%.2f", handBest))"
+        // v54 诊断：第一行 = 版本/方向/帧号/手牌构成/三家出牌；第二行 = 补王槽位白占比 + 出牌分数
+        // 手牌写成 "27=25+2"（总数=数字+王）：分不清是"少数了一张"还是"多记了王"时一眼定位。
+        let dbg = "v54 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
+            + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
             + " 出\(playTotal) L\(pShort(.left)) R\(pShort(.right)) P\(pShort(.partner))"
+        let walk = recognizer.lastJokerWalk.map { String(format: "%.2f", $0) }.joined(separator: " ")
+        let pScore = { (s: Seat) -> String in
+            let v = recognizer.lastPlayScore[s] ?? 0
+            return v > 0 ? String(format: "%.2f", v) : "-"
+        }
+        let dbg2 = "王槽[\(walk)] 分 L\(pScore(.left)) R\(pScore(.right)) P\(pScore(.partner))"
+            + " 手分\(String(format: "%.2f", handBest))"
 
         // 诊断：历史最高分那一帧的画面（切回 App 后不会被覆盖）
         let isBest = handBest > bestScoreInternal
@@ -347,6 +355,7 @@ final class FrameReceiver: ObservableObject {
             self.handCountNow = hand.count
             self.handBestScore = handBest
             self.state.dbg = dbg
+            self.state.dbg2 = dbg2
             // v49 诊断：认不出手牌时，把"扩展真正送来的手牌区"缩成一条 288x22 的条画进悬浮窗。
             // 如果条上是牌（白块），说明帧没问题、是匹配参数不对；条上全是桌面纹理，
             // 说明录屏根本没把这块画面送过来（或画面整体偏移/缩放）。
