@@ -46,6 +46,7 @@ targets:
     sources:
       - path: BroadcastExtension
       - path: CardCounter/Shared/Config.swift
+      - path: CardCounter/Shared/Cache.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.cardcounter.broadcast

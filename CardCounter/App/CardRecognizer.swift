@@ -162,7 +162,17 @@ final class CardRecognizer {
     }
 
     private let hand = TemplateSet.build(CardRecognizer.load("hand_templates"))
+    /// v63：手牌里只含王的模板（"王" 彩绘 / "王|2" 线稿），给「王的补扫」用
+    private let handJoker = TemplateSet.build(
+        CardRecognizer.load("hand_templates").filter { $0.key.hasPrefix(Deck.joker) })
     private let played = TemplateSet.build(CardRecognizer.load("played_templates"))
+    /// v63：出牌区王的角标单独一份文件（竖排 JOKER 贴着牌沿）。
+    /// 不并进 played_templates：那份模板每一份都要参与"逐张认点数"的内循环，
+    /// 多塞几张近似王模板只会把点数阈值搅乱；王反正也过不了几何关卡，走单独通道。
+    private let playedJoker = TemplateSet.build(CardRecognizer.load("played_joker_templates"))
+    /// v63：不含王的出牌模板 —— 王判据里"这个位置不是任何一个点数"要用它
+    private let playedNumeric = TemplateSet.build(
+        CardRecognizer.load("played_templates").filter { !$0.key.hasPrefix(Deck.joker) })
 
     /// 诊断：最近一次 match 扫到的全局最高分
     private(set) var lastBestScore: Float = 0
@@ -388,6 +398,35 @@ final class CardRecognizer {
             handJokersByLattice(image: image, roi: bestROI, flipV: f, hits: bestHits,
                                 startLeftOf: leftJoker, limit: room, into: &bestHits)
         }
+        // v63：王的补扫。0.84 的通用门槛对王来说太贴脸上了 ——
+        // 王永远排在整手最左，而最左那张又最常被左侧头像压掉小半张，
+        // 实测这一帧王的分数是 0.844（就压在门槛上），换个角度就掉到 0.83 → 少一张王。
+        // 这里用王专用模板、门槛放到 0.80 再扫一遍，但**只认"在所有已认出的牌左边"的那张**：
+        // 这游戏里王一定连排在整手最左，别的位置一律不补，
+        // 也就不会再出现 v57 那种"把头像当王、凭空多一张"的事。
+        if let f = bestFlip, templJokers == 0, bestHits.count >= solidHandCount,
+           let firstX = bestHits.map({ $0.centerX }).min() {
+            let jh = match(image: image, roi: bestROI, set: handJoker,
+                           size: CGSize(width: 36 * CGFloat(bestScale),
+                                        height: 40 * CGFloat(bestScale)),
+                           threshold: 0.80, minDX: 20, minDY: 30,
+                           flipV: f, radius: 3)
+            // 归一化坐标里一格牌距约 0.03，留 0.008 的余量就是"明确在左边一格以上"
+            let room = max(0, min(4, 27 - bestHits.count))
+            var added = 0
+            for h in jh.sorted(by: { $0.centerX < $1.centerX }) {
+                if added >= room { break }
+                guard h.centerX < firstX - 0.008 else { continue }
+                bestHits.append(Hit(rank: Deck.joker, score: h.score,
+                                    centerX: h.centerX, centerY: h.centerY,
+                                    gx: h.gx, gy: h.gy))
+                added += 1
+            }
+            if added > 0 {
+                lastHandJokers += added
+                lastTemplJokers += added
+            }
+        }
         lastHandNumeric = max(0, bestHits.count - lastHandJokers)
 
         // 只有"真的认出来了"才缓存方向/尺度；单帧失败不再立刻清缓存（发牌动画、切后台都会单帧失败）
@@ -585,7 +624,12 @@ final class CardRecognizer {
     private let playBands: [Seat: CGRect] = [
         .partner: CGRect(x: 450, y: 158, width: 464, height: 120),
         .left:    CGRect(x: 240, y: 246, width: 344, height: 120),
-        .right:   CGRect(x: 916, y: 246, width: 220, height: 120)
+        // v63：916 -> 886。这一手是「王 + 4 张 10」共 5 张，簇宽 165px，
+        // 而这一家的牌是**从右往左**长的（最右那张固定），5 张时最左一张的牌沿
+        // 落在 893 附近 —— 旧带的左边界 916 正好把王和第一张牌切掉，
+        // 于是那手牌只认出 4 张、王彻底看不见（用户：「右方的王没有识别」）。
+        // 往左让 30px 只是多扫一块空桌面，不会引入别的白卡。
+        .right:   CGRect(x: 886, y: 246, width: 250, height: 120)
     ]
     /// 牌面几何（1334x750 标定）：卡宽 88、叠牌牌距 19.3
     private let playedCardW: CGFloat = 88
@@ -630,6 +674,18 @@ final class CardRecognizer {
                 let (ranks, q) = ranksInBand(cg, band: band, flipV: !flips[0])
                 if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = !flips[0] }
             }
+            // v63：王走单独通道。几何法（白列剖面）对王是结构性失效，
+            // 所以这里再问一次「这条带子的牌沿上有没有竖排 JOKER」。
+            // 只有几何法一个王都没认出来时才补，避免同一次出牌被记两次。
+            if !bestRanks.contains(Deck.joker) {
+                var jn = jokersInBand(cg, band: band, flipV: bestFlip)
+                if jn == 0, flips.count == 1 {
+                    jn = jokersInBand(cg, band: band, flipV: !bestFlip)
+                }
+                if jn > 0 {
+                    bestRanks.append(contentsOf: [String](repeating: Deck.joker, count: jn))
+                }
+            }
             result[seat] = bestRanks
             total += bestRanks.count
             if !bestRanks.isEmpty {
@@ -641,6 +697,108 @@ final class CardRecognizer {
         }
         lastPlayCount = total
         return result
+    }
+
+    /// v63：出牌区的王 —— 单独一条通道，和「白列剖面数张数」那条完全解耦。
+    ///
+    /// 几何法对王是结构性失效，两种情形都覆盖不到：
+    ///  1. **王单出**：牌面被彩绘小丑占满，逐列白占比在 0.49~0.62 之间抖，
+    ///     连通段碎成好几小段（实测 8 段），最大簇宽只有 29px，被 70px 门槛判成「这里没牌」；
+    ///  2. **王跟别的牌一起出**：王叠在最左边，被后几张压住，只露一条 19px 的窄边，
+    ///     白行高度也够不到 85px。
+    /// 所以王只能看它自己的指纹 —— 角标是**竖排 JOKER 字母、贴着牌的最左沿**，
+    /// 而任何点数都印在牌沿往里约 7px 处，两者位置和形状都不一样：
+    ///   1) 王模板 ≥0.90（用户实拍两帧真王 0.94 / 1.00，其余 7 个出牌位最高 0.85）；
+    ///   2) 同一位置 + 右边 8 列、下边 3 行内，任何点数模板都打不到 0.62。
+    /// 第 2 条是关键：叠着的王右边紧贴着下一张牌，点数就印在那儿，
+    /// 一条"竖向花体 + 右边马上出现大点数"的白卡边，只可能是王。
+    /// 用户三帧实拍回归：2 张真王全命中，7 个出牌位 0 误检。
+    private func jokersInBand(_ cg: CGImage, band: CGRect, flipV: Bool) -> Int {
+        guard playedJoker.count > 0, playedNumeric.count > 0 else { return 0 }
+        let W = CGFloat(cg.width)
+        let s = W / 1334.0
+        let px = CGRect(x: band.minX * s, y: band.minY * s,
+                        width: band.width * s, height: band.height * s).integral
+        guard px.width > 80, px.height > 50,
+              px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
+              let crop = cg.cropping(to: px) else { return 0 }
+        let gw = Int(24 * px.width / (28 * s))
+        let gh = Int(24 * px.height / (34 * s))
+        guard gw > 40, gh > 40,
+              let grids = buildGrids(crop, width: gw, height: gh,
+                                     withBright: true, flipV: flipV),
+              let nbGrid = buildNeutralGrid(crop, width: gw, height: gh, flipV: flipV)
+        else { return 0 }
+        let stride = gw + 1
+        // 廉价前置：整带白像素不到 3% 就不可能有牌（空桌面/读秒/按钮）
+        var whiteRatio: Float = 0
+        grids.bright.withUnsafeBufferPointer { bp in
+            guard let b = bp.baseAddress else { return }
+            whiteRatio = Float(rectSum(b, stride, 0, 0, gw, gh)) / Float(gw * gh)
+        }
+        guard whiteRatio >= 0.03 else { return 0 }
+
+        let base = grids.buf
+        let jCount = playedJoker.count
+        let nCount = playedNumeric.count
+        // 牌只会摆在带子的最上面一行（出牌区上边界就是牌沿），只看顶部 12 行：
+        // 再往下是牌面中段，那里的花色图案也能凑出"竖排花体"的形状，就是误检来源。
+        let yMax = min(12, gh - 24)
+        guard yMax >= 0 else { return 0 }
+        var hitXs: [Int] = []
+        base.withUnsafeBufferPointer { bp in
+          nbGrid.withUnsafeBufferPointer { sp in
+            playedJoker.full.withUnsafeBufferPointer { jp in
+              playedNumeric.masked.withUnsafeBufferPointer { mp in
+                playedNumeric.maskedN.withUnsafeBufferPointer { np in
+                  guard let gb = bp.baseAddress, let S = sp.baseAddress,
+                        let J = jp.baseAddress, let M = mp.baseAddress,
+                        let N = np.baseAddress else { return }
+                  for y in 0...yMax {
+                    for x in 0...(gw - 24) {
+                      // 王的角标压在牌沿白底上：中性白不足就不可能是它
+                      let nb = Float(rectSum(S, stride, x + 2, y, 16, 24)) / 384
+                      if nb < 0.40 { continue }
+                      var jbest: Float = -9
+                      for t in 0..<jCount {
+                        let sc = ncc24(gb, gw, x, y, J + t * 576)
+                        if sc > jbest { jbest = sc }
+                      }
+                      if jbest < 0.90 { continue }
+                      // 邻域内出现任何点数 —— 这不是王，是某张数字牌的左边沿
+                      var rbest: Float = -9
+                      let xEnd = min(x + 8, gw - 24)
+                      let yEnd = min(y + 3, gh - 24)
+                      for yy in y...yEnd {
+                        for xx in x...xEnd {
+                          for t in 0..<nCount {
+                            let s1 = nccCols(gb, gw, xx, yy, M + t * 576, 2, 18)
+                            let s2 = nccCols(gb, gw, xx, yy, N + t * 576, 2, 16)
+                            let sc = s1 > s2 ? s1 : s2
+                            if sc > rbest { rbest = sc }
+                          }
+                        }
+                      }
+                      if rbest >= 0.62 { continue }
+                      hitXs.append(x)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        guard !hitXs.isEmpty else { return 0 }
+        // 同一张王会在相邻几列/几行连续命中，按 12px（≈10 格）归并成"张"
+        hitXs.sort()
+        let gap = max(2, Int(12 * s / (28 * s / 24)))
+        var groups = 0
+        var last = -9999
+        for x in hitXs where x - last > gap {
+            groups += 1
+            last = x
+        }
+        return min(groups, 4)
     }
 
     /// 一个出牌位：白卡列剖面定簇 -> 簇宽数张数 -> 逐张角标 -> 无点数即王。

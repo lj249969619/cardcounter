@@ -392,7 +392,15 @@ final class FrameReceiver: ObservableObject {
                 // 锁定的两个条件满足任一即可：
                 //  · 连续 3 次识别结果完全相同；或
                 //  · 连续 4 帧张数不再增长（识别偶尔抖一两张时也能锁，不至于卡死不记牌）
-                handStable = h.count >= 12 && (handSigCount >= 3 || handFlatFrames >= 4)
+                //
+                // v63：**必须见过接近满手（>=24 张）才允许锁**。
+                // 这游戏一副 108 张、四人平摊，每局开牌固定 27 张，而发牌是分两批下的：
+                // 先 13 张、停一拍、再 14 张。旧门槛只要"认得 12 张 + 4 帧不涨"就锁 ——
+                // 正好卡在 13 张那一拍上，整局的「剩余」全建立在一手半牌上：
+                // 实拍那局面板显示 剩余 95 张（108-13），「王」显示 4 张（手里那张没算进去），
+                // 用户看到的就是「手牌的王也没有识别」。用历史最多张数（handPeakCount）判，
+                // 只要后面发到 27 张就会自动跟上，不会被半手牌钉死。
+                handStable = handPeakCount >= 24 && (handSigCount >= 3 || handFlatFrames >= 4)
                 if handStable { handCache = handPeak }    // 用见过的最全的那一帧当开局手牌
             }
         }

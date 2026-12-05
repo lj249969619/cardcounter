@@ -73,6 +73,15 @@ final class GameState: ObservableObject {
     /// v49：锁定开局手牌的门槛。发牌动画途中只认出 6~10 张也会"凑够 6 张"，
     /// 旧版就此锁死 → 整局剩余数全是错的。两帮开局固定 27 张，认到 12 张以上才可信。
     private let minHandToLock = 12
+    /// v63：**开新局**的手牌门槛。108 张四人平摊，每局开牌固定 27 张，
+    /// 而发牌是分两批（13+14）下来的，中途会有一拍停在 13 张上。
+    /// 实拍那局就是在这里锁死的：面板剩余 95 张（108-13）、「王」还剩 4 张，
+    /// 用户看到的就是「手牌的王没有识别」。所以新局只认接近满手的手牌。
+    private let minHandToStartRound = 24
+    /// v63：真要在残局中途接管（比如换机、中途开录），张数停在 12~23 张
+    /// 连续这么多帧（≈5 秒）也允许开记，免得整局什么都不记。
+    private let startRoundFallbackFrames = 20
+    private var startRoundFrames = 0
     /// v28：连续多少帧看不到手牌才退出对局。防止单帧识别抖动导致进出对局反复清空状态。
     private let exitRoundAfterFrames = 8
     /// v30：开局连续多少帧看到足够手牌才锁定。3 帧即可，太久会错过开局出牌。
@@ -174,7 +183,16 @@ final class GameState: ObservableObject {
                     // 于是从第二局开始 initialHand 一直是上一局的手牌，
                     // "剩余"整局都建立在别人的手牌上，用户看到的就是某些点数永远不减。
                     // v58：还得是"真的一手牌"才认。残局剩 5 张被当成新局，整盘记录就全毁了。
-                    guard canLock else { return }
+                    // v63：而且必须是**接近满手**（>=24）。发牌分两批，13 张那一拍
+                    // 旧代码照样开记，整局剩余就全错（实拍：剩余 95、王剩 4）。
+                    // 张数停在 12~23 连续 20 帧（≈5 秒）才当作"中途接手"放行。
+                    guard canLock else { startRoundFrames = 0; return }
+                    if ranks.count >= minHandToStartRound {
+                        startRoundFrames = 0
+                    } else {
+                        startRoundFrames += 1
+                        guard startRoundFrames >= startRoundFallbackFrames else { return }
+                    }
                     handLocked = false
                     initialHand = []
                     currentHand = ranks

@@ -29,9 +29,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
         startedAt = Date()
         // 双保险：广播启动时清掉上一次关闭时残留的停止标记，
         // 避免新广播刚启动就读到旧标记、立刻自己停掉（弹"直播已停止"）
-        if let stopURL = Config.stopRequestURL {
-            try? FileManager.default.removeItem(at: stopURL)
-        }
+        // v63：顺手清掉上一轮残留的最新帧图片/心跳，容器里不留旧数据
+        Cache.purge()
         // v62：主 App「停止」时会发这条通知 —— 收到就立刻结束，不必等下一帧
         if !observingStop {
             observingStop = true
@@ -66,6 +65,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 Unmanaged.passUnretained(self).toOpaque(),
                 CFNotificationName(Config.stopNotification as CFString), nil)
         }
+        // v63：录屏结束（用户点停止 / 关悬浮窗 / 看门狗超时）就把容器里的临时文件清空。
+        // 只删 JPEG 和三个文本标记，不动 App Group 里别的东西。
+        Cache.purge()
         post(Config.finishedNotification)
     }
 
