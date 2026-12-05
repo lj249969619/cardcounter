@@ -332,8 +332,10 @@ final class FrameReceiver: ObservableObject {
             + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
             + " 出\(playTotal) L\(pShort(.left)) R\(pShort(.right)) P\(pShort(.partner))"
         let walk = recognizer.lastJokerWalk.map { String(format: "%.2f", $0) }.joined(separator: " ")
+        // 闭包里引用 self 的属性要显式写 self.；这里先落成局部常量，闭包就不捕获 self
+        let scores = recognizer.lastPlayScore
         let pScore = { (s: Seat) -> String in
-            let v = recognizer.lastPlayScore[s] ?? 0
+            let v = scores[s] ?? 0
             return v > 0 ? String(format: "%.2f", v) : "-"
         }
         let dbg2 = "王槽[\(walk)] 分 L\(pScore(.left)) R\(pScore(.right)) P\(pScore(.partner))"
