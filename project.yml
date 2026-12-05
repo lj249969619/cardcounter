@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
 
 targets:
   CardCounter:
@@ -18,10 +18,11 @@ targets:
     sources:
       - path: CardCounter/App
       - path: CardCounter/Shared
-    resources:
-      # App 图标（v59 新增）。xcassets 必须放 resources，否则不进 Assets.car，
-      # 桌面显示的就是系统那个灰色占位方框。
+      # 图标必须放 sources：xcodegen 只对 sources 里的 .xcassets 归类到
+      # Resources 阶段交给 actool 编译；放 resources 里会被跳过，
+      # 打出来的包里没有 Assets.car，桌面就还是系统那个灰色占位图。
       - path: CardCounter/Assets.xcassets
+    resources:
       - path: CardCounter/Shared/hand_templates.json
       - path: CardCounter/Shared/played_templates.json
       - path: CardCounter/Shared/joker_templates.json
