@@ -375,10 +375,11 @@ final class FrameReceiver: ObservableObject {
             let a = plays[s] ?? []
             return a.isEmpty ? "-" : a.joined(separator: "")
         }
-        // v55 诊断：第一行 = 版本/方向/帧号/手牌构成/三家出牌；第二行 = 补王槽位顶边亮度 + 出牌分数
+        // v57 诊断：第一行 = 版本/方向/帧号/手牌构成(数字+王)/三家出牌；第二行 = 补王槽位顶部白占比 + 出牌分数
         // 手牌写成 "27=25+2"（总数=数字+王）：分不清是"少数了一张"还是"多记了王"时一眼定位。
-        let dbg = "v55 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
+        let dbg = "v57 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
             + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
+            + " 王模\(recognizer.lastTemplJokers)"
             + " 出\(playTotal) L\(pShort(.left)) R\(pShort(.right)) P\(pShort(.partner))"
         let walk = recognizer.lastJokerWalk.map { String(format: "%.2f", $0) }.joined(separator: " ")
         // 闭包里引用 self 的属性要显式写 self.；这里先落成局部常量，闭包就不捕获 self
@@ -387,7 +388,7 @@ final class FrameReceiver: ObservableObject {
             let v = scores[s] ?? 0
             return v > 0 ? String(format: "%.2f", v) : "-"
         }
-        let dbg2 = "顶亮[\(walk)] 分 L\(pScore(.left)) R\(pScore(.right)) P\(pScore(.partner))"
+        let dbg2 = "顶白[\(walk)] 分 L\(pScore(.left)) R\(pScore(.right)) P\(pScore(.partner))"
             + " 手分\(String(format: "%.2f", handBest))"
 
         // 诊断：历史最高分那一帧的画面（切回 App 后不会被覆盖）
