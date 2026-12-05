@@ -21,6 +21,9 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
     /// 新开一局回调：PiP 里点快进/跳过按钮时触发（PiP 窗口无法直接 tap，
     /// 但系统播放控件有「快进 10 秒」按钮，其 skipByInterval 回调可借用）
     var onNewRound: (() -> Void)?
+    /// v62：悬浮窗被关闭（用户点右上角 ×，或被系统收起）时回调 ——
+    /// 主界面据此把录屏一起停掉（用户要求：关了记牌器就别再录屏）
+    var onStopped: (() -> Void)?
     /// 已经成功入队的帧数（用于诊断显示层是否真的在渲染）
     private var enqueuedFrames = 0
     /// 显示层被系统中断的次数（-11847 Operation Interrupted）
@@ -149,6 +152,9 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
     /// 把当前记牌状态画成一张紧凑的记牌器图（点数横排 + 每格张数，与游戏顶部记牌器同款），推给 PiP 显示层
     private func render() {
         guard let state = state else { return }
+        // v62：心跳。悬浮窗每 0.5 秒重绘一次，这里顺手写一下时间戳；
+        // 广播扩展读不到新心跳（= App 被划掉/挂掉）就自己结束录屏。
+        BroadcastControl.ping()
         // 悬浮窗尺寸：300x80 —— 再大就挡住上家的牌（用户实测的边界）
         // v59：调试区（两行诊断 + 手牌缩略条）默认关闭，高度固定 80pt，
         // 空出来的 26pt 全部让给字号，点数表才看得清。
@@ -375,6 +381,8 @@ extension OverlayPiPController {
     }
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         onStatus?("已停止（点按钮可重新启动）")
+        // v62：用户把悬浮窗关掉 = 收工，通知主界面一起停掉录屏
+        onStopped?()
     }
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController,
                                     failedToStartPictureInPictureWithError error: Error) {

@@ -13,6 +13,9 @@ enum Config {
     static var latestFrameURL: URL? { container?.appendingPathComponent("latest_frame.jpg") }
     /// 停止录屏请求：主 App 写入此文件，扩展读到后自行结束广播（iOS 无公开 API 从 App 端停止录屏）
     static var stopRequestURL: URL? { container?.appendingPathComponent("stop_request.txt") }
+    /// v62：主 App 心跳（悬浮窗每重绘一次写一次时间戳）。
+    /// 扩展靠它判断 App 是否还活着 —— 用户从后台划掉 App 时心跳停止，45 秒后自动结束录屏。
+    static var appPingURL: URL? { container?.appendingPathComponent("app_ping.txt") }
 
     /// v59：悬浮窗调试区（两行诊断文字 + 手牌缩略条）总开关。
     /// 默认 false —— 正式用的时候悬浮窗只剩点数表，干净、字号能放大。
@@ -22,6 +25,9 @@ enum Config {
 
     // Darwin 通知名
     static let frameNotification = "com.example.cardcounter.newframe"
+    /// v62：主 App「停止」时发这条通知，扩展收到后立刻 finishBroadcast，
+    /// 不必等下一帧才读到停止标记文件
+    static let stopNotification = "com.example.cardcounter.stopbroadcast"
     /// 扩展启动心跳：主 App 据此显示"扩展已启动"，区分"没用扩展录"与"扩展启动即崩"
     static let startedNotification = "com.example.cardcounter.started"
     static let finishedNotification = "com.example.cardcounter.finished"
