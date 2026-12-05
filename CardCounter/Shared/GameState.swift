@@ -188,7 +188,8 @@ final class GameState: ObservableObject {
                 // 退局时把 handLocked 置成 false 了，重开走的是这条分支（不是下面那条），
                 // 不在这里清就会出现"新局还带着上一局的出牌"。
                 plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
-                currentSignature = [:]                currentHand = ranks
+                currentSignature = [:]
+                currentHand = ranks
                 initialHand = ranks
                 handLocked = true
                 isInRound = true
