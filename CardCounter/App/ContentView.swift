@@ -28,9 +28,11 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 8)
 
-                // 录屏控件：藏在屏幕外，点「启动」时由代码触发它弹出系统选择框
+                // 录屏控件：藏在屏幕外，点「启动」时由代码触发它弹出系统选择框。
+                // 尺寸必须保持 44x44（系统推荐的点击区）：缩到 2x2 时控件内部按钮
+                // 可能不参与布局，sendActions 就弹不出选择框了。
                 BroadcastPicker(trigger: broadcastTrigger)
-                    .frame(width: 2, height: 2)
+                    .frame(width: 44, height: 44)
                     .opacity(0.01)
                     .offset(x: -400, y: -400)
 
