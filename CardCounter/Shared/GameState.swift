@@ -119,7 +119,7 @@ final class GameState: ObservableObject {
     /// 实测锁在一手 16 张上，后面才发到的 9/8/6/3/5/2/王 就不在 initialHand 里，
     /// 剩余数对这些点数永远停在 8 —— 用户看到的就是"这些点数根本认不出来"。
     /// 现在必须等张数稳定下来再锁。
-    func updateCurrentHand(_ raw: [String], stable: Bool = true) {
+    func updateCurrentHand(_ raw: [String], stable: Bool = true, hardEmpty: Bool = false) {
         let ranks = Deck.norm(raw)
         let canLock = ranks.count >= minHandToLock
 
@@ -135,9 +135,17 @@ final class GameState: ObservableObject {
             // 这个函数在锁定后只承担一个门控职责：手牌彻底消失 = 我这局打完了 / 回到结算界面。
             // 连续 3 次空才退，避免手指挡住手牌那一两帧把对局误关。
             if ranks.isEmpty {
-                emptyHandFrames += 1
-                if emptyHandFrames >= 3 {
+                // v58：只有"手牌区真的一张白卡都没有"（hardEmpty，结算/换局）才算空；
+                // 识别失败（方向/翻转错、手指挡住）交上来的空数组不计数。
+                // 旧版把这两种混在一起，3 帧就退局 —— 用户那局就是这样被重置的：
+                // 一帧方向切反 → 手0 连续 3 帧 → 退出对局 → 下一帧认出 5 张
+                // → 当成"新一局开牌"整局清空，连 出牌记录 全没了。
+                if hardEmpty {
+                    emptyHandFrames += 1
+                }
+                if emptyHandFrames >= exitRoundAfterFrames {
                     isInRound = false
+                    handLocked = false
                     emptyHandFrames = 0
                     pendingSignature = [:]
                     pendingFrames = [:]
@@ -151,6 +159,8 @@ final class GameState: ObservableObject {
                     // 必须解锁重认 —— 旧代码只有手动点"新局"才 handLocked = false，
                     // 于是从第二局开始 initialHand 一直是上一局的手牌，
                     // "剩余"整局都建立在别人的手牌上，用户看到的就是某些点数永远不减。
+                    // v58：还得是"真的一手牌"才认。残局剩 5 张被当成新局，整盘记录就全毁了。
+                    guard canLock else { return }
                     handLocked = false
                     initialHand = []
                     currentHand = ranks
@@ -174,7 +184,11 @@ final class GameState: ObservableObject {
         if canLock && stable {
             lowHandFrames += 1
             if lowHandFrames >= lockHandAfterFrames {
-                currentHand = ranks
+                // v58：新锁一手牌 = 新一局，把上一局的三家出牌记录清干净。
+                // 退局时把 handLocked 置成 false 了，重开走的是这条分支（不是下面那条），
+                // 不在这里清就会出现"新局还带着上一局的出牌"。
+                plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+                currentSignature = [:]                currentHand = ranks
                 initialHand = ranks
                 handLocked = true
                 isInRound = true
