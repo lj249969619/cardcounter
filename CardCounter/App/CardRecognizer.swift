@@ -374,11 +374,19 @@ final class CardRecognizer {
         lastHandJokers = templJokers
         lastTemplJokers = templJokers
         lastJokerWalk = []
-        if let f = bestFlip {
+        // v58：点阵补王只在「模板已经认出一张王」时才继续往左接。
+        // v57 是无条件从最左那个命中往左外推一格：左侧玩家的头像（白头盔 + 浅灰气泡）
+        // 白占比 0.79，正好过线，于是开局凭空多出一张王 ——
+        // 用户这帧 手27=26+1、王模0，实际 26 张、一张王都没有，面板「王」就凭空少了一张
+        //（用户："开牌王就省3张了"）。王在这游戏里永远连排在整手最左，
+        // 所以"接在已认出的王后面"就够用，不会再把头像/桌面算成一张。
+        if let f = bestFlip, templJokers > 0 {
+            let jokerXs = bestHits.filter { $0.rank == Deck.joker }.map { $0.centerX }
+            let leftJoker = jokerXs.min() ?? 0
             // 兜底补王不能无限补：整副 108 张四人平摊，一手最多 27 张
-            let room = min(4, max(0, 27 - bestHits.count))
+            let room = min(4 - templJokers, max(0, 27 - bestHits.count))
             handJokersByLattice(image: image, roi: bestROI, flipV: f, hits: bestHits,
-                                limit: room, into: &bestHits)
+                                startLeftOf: leftJoker, limit: room, into: &bestHits)
         }
         lastHandNumeric = max(0, bestHits.count - lastHandJokers)
 
@@ -411,13 +419,14 @@ final class CardRecognizer {
     ///
     /// 第二条（兜底）：王被左侧头像压住、模板给不出分时，才回到点阵。
     /// 手牌是等距排开的一条，点数字形只会出现在槽位上；先用命中的 x 拟合等距点阵
-    /// （带离群点剔除），再沿着点阵往左走（这游戏的王总排在整手牌最左），
+    /// （带离群点剔除），再从**已经认出来的那张王**往左接（这游戏的王总连排在整手牌最左），
     /// 槽里是「竖着一条白卡」却没有点数 -> 王。
     ///
     /// v57 把槽位判据从「顶部平均灰度」换成「白像素占比 + 整体白占比」：
     /// 平均灰度会被中性灰的桌面/气泡骗过（实测桌面也有 0.55），白占比不会。
     private func handJokersByLattice(image: UIImage, roi: CGRect, flipV: Bool,
-                                     hits: [Hit], limit: Int, into out: inout [Hit]) {
+                                     hits: [Hit], startLeftOf: CGFloat,
+                                     limit: Int, into out: inout [Hit]) {
         guard limit > 0, hits.count >= 8, let cg = image.cgImage else { return }
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
         let s = W / 1334.0
@@ -460,7 +469,8 @@ final class CardRecognizer {
         // 角标窗口的顶边：用命中自己的 y 反推（同一手牌所有角标共用一个 y）
         let top = (roi.minY + hits[0].centerY * roi.height) * H - 20 * s
         var count = 0
-        var sx = x0 - pitch
+        // v58：从「已认出的那张王」的左边一格开始接，而不是从点阵最左端凭空外推
+        var sx = startLeftOf * roiW - pitch
         lastJokerWalk = []
         while count < limit, count < 4, sx > 0 {
             // 角标的 y 允许上下晃 4px（发牌动画/选中上弹都会让整条手牌轻微位移），
