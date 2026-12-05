@@ -180,6 +180,17 @@ final class CardRecognizer {
     /// v54 诊断：补王时往左走的 4 个槽位的白占比（停在哪个槽一眼可见）
     private(set) var lastJokerWalk: [Float] = []
 
+    /// v56：帧的方向判定变了（0° / ±90° / 180° 互换）时调用。
+    /// 之前锁下来的"像素要不要翻转""牌面尺度"都是**在那个方向上**测出来的，
+    /// 方向一变就全部作废；否则新方向的头几帧会沿用旧方向的结论继续错。
+    func invalidateOrientation() {
+        vFlipDecided = nil
+        scaleLocked = nil
+        flipTag = "?"
+        badHandFrames = 0
+        lastPlayFlip = "?"
+    }
+
     /// 实测的像素方向：true = 需要补偿翻转，nil = 还没测出来。
     /// 第一次认手牌时两个方向都试一遍，选中的缓存下来，之后只跑一遍。
     private var vFlipDecided: Bool?
