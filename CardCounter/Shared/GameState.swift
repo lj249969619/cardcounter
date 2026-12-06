@@ -170,65 +170,55 @@ final class GameState: ObservableObject {
         // 但绝不再改动 currentHand —— 边缘头像偶发命中导致的多认一张，不会再让剩余牌抖动。
         // 自己出的牌不再靠"手牌变少"扣减，而是和 cardRecorder 一样隐含在开局扣手里。
         if handLocked {
-            // v46：锁定之后不再更新手牌。
-            // 手牌只在开局认一次并锁死，之后整局只靠出牌区记三家 —— 手牌区不参与识别，
-            // 既省算力，也不会因为边缘误检多认一张而让剩余数抖动。
-            //
-            // 这个函数在锁定后只承担一个门控职责：手牌彻底消失 = 我这局打完了 / 回到结算界面。
-            // 连续 3 次空才退，避免手指挡住手牌那一两帧把对局误关。
-            if ranks.isEmpty {
-                // v58：只有"手牌区真的一张白卡都没有"（hardEmpty，结算/换局）才算空；
-                // 识别失败（方向/翻转错、手指挡住）交上来的空数组不计数。
-                // 旧版把这两种混在一起，3 帧就退局 —— 用户那局就是这样被重置的：
-                // 一帧方向切反 → 手0 连续 3 帧 → 退出对局 → 下一帧认出 5 张
-                // → 当成"新一局开牌"整局清空，连 出牌记录 全没了。
-                if hardEmpty {
-                    emptyHandFrames += 1
-                }
+            // v69：退局判据换成"手牌区还有没有白卡"，不再依赖"认出来的张数"。
+            // 结算页会把手牌区整块盖住（白比例 <0.06），但识别偶尔能从横条上误检出 1~2 张，
+            // ranks 非空 → 旧逻辑永远走不到退局 → 面板挂着上一局的数字一直到下一局发完牌。
+            if hardEmpty {
+                emptyHandFrames += 1
                 if emptyHandFrames >= exitRoundAfterFrames {
-                    // v68：这一局结束了 —— 面板当场归零，回到"开局前"。
-                    // 旧版只把 isInRound/handLocked 置回 false，plays 和 currentHand 留着不动，
-                    // 于是结算页、甚至下一局的"已准备"界面上，挂的还是上一局的数字
-                    // （用户：「牌局结束不会自动刷新」）。
                     emptyHandFrames = 0
                     newGame()
                     roundStartAt = 0
                 }
-            } else {
-                emptyHandFrames = 0
-                if !isInRound {
-                    // v52：上一局打完（手牌清空已退出对局），现在又看到一手牌 = 新一局开牌。
-                    // 必须解锁重认 —— 旧代码只有手动点"新局"才 handLocked = false，
-                    // 于是从第二局开始 initialHand 一直是上一局的手牌，
-                    // "剩余"整局都建立在别人的手牌上，用户看到的就是某些点数永远不减。
-                    // v58：还得是"真的一手牌"才认。残局剩 5 张被当成新局，整盘记录就全毁了。
-                    // v63：而且必须是**接近满手**（>=24）。发牌分两批，13 张那一拍
-                    // 旧代码照样开记，整局剩余就全错（实拍：剩余 95、王剩 4）。
-                    // 张数停在 12~23 连续 20 帧（≈5 秒）才当作"中途接手"放行。
-                    guard canLock else { startRoundFrames = 0; return }
-                    if ranks.count >= minHandToStartRound {
-                        startRoundFrames = 0
-                    } else {
-                        startRoundFrames += 1
-                        guard startRoundFrames >= startRoundFallbackFrames else { return }
-                    }
-                    handLocked = false
-                    initialHand = []
-                    currentHand = ranks
-                    plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
-                    currentSignature = [:]
-                    pendingSignature = [:]
-                    pendingFrames = [:]
-                    emptyFrames = [:]
-                    cooldownUntil = [:]
-                    lastPlayEvents = [:]
-                    lastPlayTime = [:]
-                    lowHandFrames = 0
-                    isInRound = true
-                    roundStartAt = Date().timeIntervalSince1970
-                    recalculate()
-                    return
+                return
+            }
+            emptyHandFrames = 0
+            if ranks.isEmpty {
+                // 画面里还有牌、只是这一帧没认出来（方向/翻转错、手指挡住）—— 什么都不做
+                return
+            }
+            if !isInRound {
+                // v52：上一局打完（手牌清空已退出对局），现在又看到一手牌 = 新一局开牌。
+                // 必须解锁重认 —— 旧代码只有手动点"新局"才 handLocked = false，
+                // 于是从第二局开始 initialHand 一直是上一局的手牌，
+                // "剩余"整局都建立在别人的手牌上，用户看到的就是某些点数永远不减。
+                // v58：还得是"真的一手牌"才认。残局剩 5 张被当成新局，整盘记录就全毁了。
+                // v63：而且必须是**接近满手**（>=24）。发牌分两批，13 张那一拍
+                // 旧代码照样开记，整局剩余就全错（实拍：剩余 95、王剩 4）。
+                // 张数停在 12~23 连续 20 帧（≈5 秒）才当作"中途接手"放行。
+                guard canLock else { startRoundFrames = 0; return }
+                if ranks.count >= minHandToStartRound {
+                    startRoundFrames = 0
+                } else {
+                    startRoundFrames += 1
+                    guard startRoundFrames >= startRoundFallbackFrames else { return }
                 }
+                handLocked = false
+                initialHand = []
+                currentHand = ranks
+                plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+                currentSignature = [:]
+                pendingSignature = [:]
+                pendingFrames = [:]
+                emptyFrames = [:]
+                cooldownUntil = [:]
+                lastPlayEvents = [:]
+                lastPlayTime = [:]
+                lowHandFrames = 0
+                isInRound = true
+                roundStartAt = Date().timeIntervalSince1970
+                recalculate()
+                return
             }
             return
         }

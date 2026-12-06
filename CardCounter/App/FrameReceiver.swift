@@ -446,9 +446,11 @@ final class FrameReceiver: ObservableObject {
         let plays = playsCache
         // v58：手牌缓存空着的时候，每帧都确认一次"手牌区是不是真的一张白卡都没有"。
         // 这一帧没跑识别（画面没变化）也得算，否则退局判断永远等不到计数。
-        if !handCache.isEmpty {
-            hardEmptyNow = false
-        } else if let cg = image.cgImage {
+        // v69：**每帧都量**手牌区有没有白卡，不再因为手Cache非空就跳过。
+        // 退局（= 这一局结束，面板归零）现在只看这个量：结算页会把手牌区整个盖住，
+        // 但识别偶尔还能从横条上误检出 1~2 张"牌"，于是旧逻辑永远等不到"手牌为空"，
+        // 面板就挂着上一局的数字一直到下一局发完牌（用户：「新开局不会刷新」）。
+        if let cg = image.cgImage {
             hardEmptyNow = recognizer.handWhiteRatio(cg) < 0.06
         }
         let playTotal = plays.values.reduce(0) { $0 + $1.count }
@@ -459,11 +461,15 @@ final class FrameReceiver: ObservableObject {
         }
         // v58 诊断：第一行 = 版本/方向/帧号/手牌构成(数字+王)/补王/三家出牌；第二行 = 槽位白占比 + 出牌分数
         // 手牌写成 "26=26+0"（总数=数字+王）：分不清是"少数了一张"还是"多记了王"时一眼定位。
-        let dbg = "v62 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
+        let slots = recognizer.lastPlaySlots
+        let slotsStr = [Seat.left, .right, .partner]
+            .map { "\(slots[$0] ?? 0)" }.joined(separator: "/")
+        let dbg = "v69 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
             + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
             + " 王模\(recognizer.lastTemplJokers)"
             + (handReadFailed ? " 读失!" : "")
             + " 出\(playTotal) L\(pShort(.left)) R\(pShort(.right)) P\(pShort(.partner))"
+            + " 槽\(slotsStr)"
         let walk = recognizer.lastJokerWalk.map { String(format: "%.2f", $0) }.joined(separator: " ")
         // 闭包里引用 self 的属性要显式写 self.；这里先落成局部常量，闭包就不捕获 self
         let scores = recognizer.lastPlayScore

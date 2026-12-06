@@ -182,6 +182,9 @@ final class CardRecognizer {
     private(set) var lastPlayCount = 0
     /// v54 诊断：每个出牌位的平均 NCC（0 = 这个位没牌）。用来看"认错点数"是不是分数不够。
     private(set) var lastPlayScore: [Seat: Float] = [:]
+    /// v69 诊断：簇宽反解出的槽位数（这张截图上是几张牌）。出牌被记成"多了/少了"时，
+    /// 一眼就能分清是**数错张数**（slot=2）还是**同一手被记了两次**（slot=1 却记了 2 条）。
+    private(set) var lastPlaySlots: [Seat: Int] = [:]
     /// v54 诊断：出牌区最终采用的方向
     private(set) var lastPlayFlip = "?"
     /// v54 诊断：手牌里数字牌 / 王的张数（总张数 = 两者之和）
@@ -747,6 +750,7 @@ final class CardRecognizer {
                 }
             }
             result[seat] = bestRanks
+            lastPlaySlots[seat] = bestSlots
             total += bestRanks.count
             if !bestRanks.isEmpty {
                 lastPlayScore[seat] = bestQ / Float(bestRanks.count)
@@ -966,7 +970,12 @@ final class CardRecognizer {
         guard let nbGrid = buildNeutralGrid(crop, width: gw, height: gh, flipV: flipV)
         else { return ([], -1, 0, []) }
 
-        var n = Int(((clusterW - playedCardW * s) / (playedPitch * s)).rounded()) + 1
+        // v69：数张数的门槛从"四舍五入"抬到 0.7。
+        // 牌距 19.3px、单张卡宽 88px，簇宽只要多量出 10px（牌边阴影、缩放误差、桌面水印粘上），
+        // (98-88)/19.3 = 0.52 就被 round 成 2 张 —— 实拍：对家单出一张 4♠，面板记成「4 4」。
+        // 真实叠牌的簇宽是 88 + (n-1)×19.3 的整数倍，多 0.3 再截断不会伤到它们：
+        // 2 张要 105px 才算得出，4 张 5555（143px）仍是 4 张。
+        var n = Int((clusterW - playedCardW * s) / (playedPitch * s) + 0.3) + 1
         n = max(1, min(n, 20))
 
         // 3) 逐张认点数
