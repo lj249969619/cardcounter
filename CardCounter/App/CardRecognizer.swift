@@ -851,9 +851,17 @@ final class CardRecognizer {
             runs.append((i, j))
             i = j + 1
         }
+        // v66：先丢掉细窄的白条，再合并。
+        // 左家/右家的出牌带必然与**自己那叠 27 张牌堆**贴在一起，牌堆的亮边只有 2~4 格宽。
+        // 旧代码先合并（间距 <= 3 列）再取最宽簇，于是牌堆亮边会被并进出牌簇：
+        // 实拍图里左家出一张 K，簇宽从 86px 变成 105px → 反解成 2 张 →
+        // 多出来那一格在牌堆位置、打不出任何点数，走"记王"兜底 →
+        // 用户看到的就是「每出一手牌，王就凭空多一张」（面板：左家 王1 + K1）。
+        // 先把 <4 格的细条剔掉，牌堆亮边就再也进不了簇。
+        let solidRuns = runs.filter { run in run.1 - run.0 + 1 >= 4 }
         // 叠牌之间那条 1~2px 的深色牌缝会把一簇切成几段，按间距 <= 3 列合并
         var merged: [(Int, Int)] = []
-        for r in runs {
+        for r in solidRuns {
             if let last = merged.last, r.0 - last.1 <= 3 {
                 merged[merged.count - 1].1 = r.1
             } else {
@@ -920,7 +928,6 @@ final class CardRecognizer {
                             let cx = span.0 + Int((CGFloat(k) * playedPitch * s / cellW).rounded())
                             var best: Float = -9
                             var name = ""
-                            var bestNb: Float = 0
                             // v55：纵向按「量出来的牌顶行」搜（-1..3 格），横向放宽到 ±7 格
                             for dy in -1...3 {
                                 for dx in -7...7 {
@@ -938,18 +945,23 @@ final class CardRecognizer {
                                         let s2 = nccCols(base, gw, xx, yy, N + t * 576, 2, 16)
                                         let sc = s1 > s2 ? s1 : s2
                                         if sc > best {
-                                            best = sc; name = ranks[t]; bestNb = nb
+                                            best = sc; name = ranks[t]
                                         }
                                     }
                                 }
                             }
                             quality += max(best, 0)
+                            // v66：删掉「都对不上点数 → 记王」的兜底。
+                            // 这条兜底的代价比收益大：它是**任何低分窗口**的出口，
+                            // 于是出牌动画帧、被邻牌压住的窄边、牌堆亮边——
+                            // 只要够白（nb>=0.50）就被记成一张王。
+                            // 实拍连拍三帧：右家只出一张 4♦，面板记成「王2 + Q + 4」；
+                            // 左家出一张 K，记成「王 + K」。
+                            // 而王现在有 jokersInBand 独立通道（v63，竖排 JOKER 模板
+                            // 0.90 + 邻域无点数 0.62），牌局内 3/3 真王全中，
+                            // 不再需要这条靠"白"猜的退路。认不出就空着，宁漏不错。
                             if best >= 0.75 {
                                 out.append(name)
-                            } else if bestNb >= 0.50, best < 0.55 {
-                                // 是张牌，却对不上任何点数 —— 王。
-                                // （出牌模板已含王的角标，这里只是兜底）
-                                out.append(Deck.joker)
                             }
                         }
                     }

@@ -63,6 +63,12 @@ final class GameState: ObservableObject {
     /// 隔得久了就是这家人家真的又出了一手，要追加而不是替换。
     private var lastPlayTime: [Seat: TimeInterval] = [:]
     private let rereadWindow: TimeInterval = 4.0
+    /// v66：开局静默期。锁定手牌那一刻，牌其实还在从中央牌堆飞向四家，
+    /// 飞行路径正好穿过上/左/右三条出牌带 —— 这些帧会把**飞过去的牌**当成"已经出了"。
+    /// 实拍：刚发完牌、四家都还 27 张，面板已经记了右家「王1 + Q1」，剩余 79（应为 81）。
+    /// 真出牌不可能发生在发完牌 1.5 秒内（要先理牌），所以这段时间整帧丢弃。
+    private var roundStartAt: TimeInterval = 0
+    private let armingDelay: TimeInterval = 1.5
     /// v53：4 帧/秒下 2 帧 = 0.5 秒就确认。出牌区已经改成几何法（先数张数再认点数），
     /// 单帧误报率极低，不需要再等 3 帧——等 3 帧正好会漏掉"只停一秒"的快牌。
     private let confirmFrames = 2
@@ -217,6 +223,7 @@ final class GameState: ObservableObject {
                     lastPlayTime = [:]
                     lowHandFrames = 0
                     isInRound = true
+                    roundStartAt = Date().timeIntervalSince1970
                     recalculate()
                     return
                 }
@@ -240,6 +247,7 @@ final class GameState: ObservableObject {
                 initialHand = ranks
                 handLocked = true
                 isInRound = true
+                roundStartAt = Date().timeIntervalSince1970
                 lowHandFrames = 0
                 pendingSignature = [:]
                 pendingFrames = [:]
@@ -342,6 +350,8 @@ final class GameState: ObservableObject {
         // v28 对局门控：没识别到手牌（准备界面/结算界面/切出游戏）时，
         // 出牌区里的一切命中都是背景/牌背纹理误报，整帧丢弃。
         guard isInRound else { return }
+        // v66：开局静默期 —— 刚锁手牌那 1.5 秒里牌还在飞，飞过去的牌不算"出了"。
+        guard time - roundStartAt >= armingDelay else { return }
         for seat in Seat.allCases {
             // v44：一手牌里的张数必须保留！旧代码用 Set 去重，出一对 2 只记 1 张、
             // 出三个 7 只记 1 张 —— 这是"出牌漏很多"的主因（比识别漏更致命）。
