@@ -374,7 +374,6 @@ final class FrameReceiver: ObservableObject {
             ? changed.hand > 0.020
             : (changed.hand > 0.020 || !handStable || frameIndex % 40 == 1))
             || handMissFrames > 0          // v58：上一帧读失败就立刻重试（静止画面也不会卡住）
-        var hardEmptyNow = false
         var handReadFailed = false
         if needHand {
             var h = recognizer.recognizeHand(in: image)
@@ -408,10 +407,11 @@ final class FrameReceiver: ObservableObject {
                 // 只有"手牌区真的一张白卡都没有"（结算/换局）才认为手真的空了。
                 handMissFrames += 1
                 handReadFailed = true
-                if let cg = image.cgImage {
-                    hardEmptyNow = recognizer.handWhiteRatio(cg) < 0.06
-                }
-                if hardEmptyNow || handMissFrames >= 6 {
+                // v70：不再用"手牌区亮不亮"判断手牌有没有了 —— 实测这个量完全不靠谱：
+                // 残局只剩 2 张牌时白比例 0.056（看着像"没有牌"），
+                // 而结算页底部全是亮色按钮，白比例 0.786（看着像"满手牌"）。
+                // 只按"连续 6 帧认不出来"清缓存，剩下的交给结算页判据。
+                if handMissFrames >= 6 {
                     handCache = []
                     handMissFrames = 0
                 }
