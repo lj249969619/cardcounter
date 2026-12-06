@@ -649,6 +649,31 @@ final class CardRecognizer {
         return Float(beige) / Float(gw * gh) >= 0.10
     }
 
+    /// v70：这一帧是不是**结算页**（名次列表）。
+    ///
+    /// 退局判据必须是画面，不能是"手牌区空了"——两帮四人，一个人出完牌这一局还在打，
+    /// 手牌空只是"我打完了"，用它退局就会在残局把整盘记录清掉（实拍：出完最后两张、
+    /// 倒计时还剩 19 秒，面板直接归零）。
+    ///
+    /// 结算页 = 四条横贯屏幕的名次长条，青绿（≈ RGB 50,115,125）与亮橙（≈ RGB 235,175,80）
+    /// 交替铺满中央。牌桌是深蓝格纹布、牌是中性白、按钮是小块纯色，都不会有大面积青+橙。
+    /// 341 张历史帧实测：结算页 0.49 / 0.56 / 0.57 / 0.61，其余最高 0.16（中位数 0.00）。
+    func settleScreen(_ cg: CGImage) -> Bool {
+        let W = CGFloat(cg.width), H = CGFloat(cg.height)
+        let r = CGRect(x: 0.03 * W, y: 0.16 * H, width: 0.43 * W, height: 0.52 * H).integral
+        guard r.width > 8, r.height > 8, let crop = cg.cropping(to: r) else { return false }
+        let gw = 48, gh = 40
+        guard let px = rawRGBA(crop, width: gw, height: gh) else { return false }
+        var n = 0
+        for i in stride(from: 0, to: gw * gh * 4, by: 4) {
+            let rr = Int(px[i]), gg = Int(px[i + 1]), bb = Int(px[i + 2])
+            let cyan = gg > 100 && bb > 100 && rr < 85 && abs(gg - bb) < 70
+            let amber = rr > 170 && gg > 120 && gg < 210 && bb < 100
+            if cyan || amber { n += 1 }
+        }
+        return Float(n) / Float(gw * gh) >= 0.30
+    }
+
     /// 80x48 的 RGBA 降采样（判断"这块画面是什么颜色"用，只需几十微秒）
     private func rawRGBA(_ cg: CGImage, width: Int, height: Int) -> [UInt8]? {
         var buf = [UInt8](repeating: 0, count: width * height * 4)

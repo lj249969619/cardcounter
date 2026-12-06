@@ -100,12 +100,12 @@ final class GameState: ObservableObject {
     private let startRoundFallbackFrames = 20
     private var startRoundFrames = 0
     /// v28：连续多少帧看不到手牌才退出对局。防止单帧识别抖动导致进出对局反复清空状态。
-    private let exitRoundAfterFrames = 8
     /// v30：开局连续多少帧看到足够手牌才锁定。3 帧即可，太久会错过开局出牌。
     private let lockHandAfterFrames = 3
     /// v46：锁定后判断"手牌是不是真的没了"（退出对局用），连续 3 次空才退
-    private var emptyHandFrames = 0
     private var lowHandFrames = 0
+    /// v70：连续几帧手牌区出现满手牌（≥24 张）—— 用来兜底判"新一局发完牌了"
+    private var fullHandFrames = 0
 
     /// v60：这一局还能记几张"王"。
     /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
@@ -136,7 +136,7 @@ final class GameState: ObservableObject {
         emptyFrames = [:]
         cooldownUntil = [:]
         lowHandFrames = 0
-        emptyHandFrames = 0
+        fullHandFrames = 0
         lastUpdate = nil
         handStrip = nil
     }
@@ -152,41 +152,77 @@ final class GameState: ObservableObject {
         recalculate()
     }
 
+    /// v70：结算页出现 —— 这一局**确实**结束了，面板整盘归零，回到"开局前"。
+    /// 判据来自画面（四条贯穿屏幕的名次长条），不是"手牌区空了"：
+    /// 两帮四人里一个人出完牌后这一局还要接着打，手牌空只是"我打完了"。
+    func endRound() {
+        newGame()
+        roundStartAt = 0
+    }
+
+    /// v70：开新一局 —— 清掉上一局的三家出牌与各种待确认状态，手牌解锁重认。
+    /// （原来只写在 `if !isInRound` 里，现在"手牌区又出现满手牌"的兜底也要用同一套动作）
+    private func armNewRound(_ ranks: [String]) {
+        handLocked = false
+        initialHand = []
+        currentHand = ranks
+        plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+        currentSignature = [:]
+        pendingSignature = [:]
+        pendingFrames = [:]
+        emptyFrames = [:]
+        cooldownUntil = [:]
+        lastPlayEvents = [:]
+        lastPlayTime = [:]
+        lowHandFrames = 0
+        fullHandFrames = 0
+        startRoundFrames = 0
+        isInRound = true
+        roundStartAt = Date().timeIntervalSince1970
+        recalculate()
+    }
+
     /// v28：每帧更新识别到的当前手牌。
     /// 关键：手牌消失 = 自己出牌，剩余牌自动减少，不再依赖"我方出牌区"模板识别。
-    /// 手牌太少（准备/结算界面）就退出对局状态，停止记出牌。
+    /// v70：手牌消失**不再**退出对局 —— 两帮里出完牌这一局还要接着打，
+    /// 退出只由结算页画面判据触发（endRound()）。
     /// v52：stable = 手牌已经连续若干次识别结果完全一致（发牌结束）。
     ///
     /// 旧版只要某帧认出 ≥12 张就锁，而发牌是分批发下来的：
     /// 实测锁在一手 16 张上，后面才发到的 9/8/6/3/5/2/王 就不在 initialHand 里，
     /// 剩余数对这些点数永远停在 8 —— 用户看到的就是"这些点数根本认不出来"。
     /// 现在必须等张数稳定下来再锁。
-    func updateCurrentHand(_ raw: [String], stable: Bool = true, hardEmpty: Bool = false) {
+    func updateCurrentHand(_ raw: [String], stable: Bool = true) {
         let ranks = Deck.norm(raw)
         let canLock = ranks.count >= minHandToLock
 
         // v30 核心：手牌只在开局锁定一次。
-        // 锁定后每帧识别仍继续（用于对局门控：结算界面手牌消失要退出对局、停止记牌），
+        // 锁定后每帧识别仍继续（只为辨认"是不是换了一局"：手牌区重新出现满手牌），
         // 但绝不再改动 currentHand —— 边缘头像偶发命中导致的多认一张，不会再让剩余牌抖动。
         // 自己出的牌不再靠"手牌变少"扣减，而是和 cardRecorder 一样隐含在开局扣手里。
         if handLocked {
-            // v69：退局判据换成"手牌区还有没有白卡"，不再依赖"认出来的张数"。
-            // 结算页会把手牌区整块盖住（白比例 <0.06），但识别偶尔能从横条上误检出 1~2 张，
-            // ranks 非空 → 旧逻辑永远走不到退局 → 面板挂着上一局的数字一直到下一局发完牌。
-            if hardEmpty {
-                emptyHandFrames += 1
-                if emptyHandFrames >= exitRoundAfterFrames {
-                    emptyHandFrames = 0
-                    newGame()
-                    roundStartAt = 0
-                }
-                return
-            }
-            emptyHandFrames = 0
+            // v70：手牌区空**不再**当作"这一局结束"。
+            // 两帮是四人两帮，一个人把牌出完，这一局还要接着打（队友/对手还在出），
+            // 而"手牌打空"恰恰就是出完牌之后的正常状态 —— v69 拿它当退局判据，
+            // 用户刚出完最后两张、倒计时还剩 19 秒，面板就整盘归零了（实拍 T22）。
+            // 退局改由画面判据驱动：结算页（四条贯穿屏幕的名次长条）出现 → endRound()。
             if ranks.isEmpty {
                 // 画面里还有牌、只是这一帧没认出来（方向/翻转错、手指挡住）—— 什么都不做
                 return
             }
+            // v70 兜底：手牌区又出现"接近满手"的一手牌（≥24 张）= 新一局已经发完牌。
+            // 结算页一闪而过没抓到、或者结算后秒点"继续"，靠这条把上一局清干净重开；
+            // 不这么做的话 handLocked 一直为 true，新一局的手牌永远读不进来。
+            // 连续 2 帧才算（手牌带里不可能凭空冒出 24 个白块，抖动误判也过不了两帧）。
+            if ranks.count >= minHandToStartRound {
+                fullHandFrames += 1
+                if fullHandFrames >= 2 {
+                    fullHandFrames = 0
+                    armNewRound(ranks)
+                }
+                return
+            }
+            fullHandFrames = 0
             if !isInRound {
                 // v52：上一局打完（手牌清空已退出对局），现在又看到一手牌 = 新一局开牌。
                 // 必须解锁重认 —— 旧代码只有手动点"新局"才 handLocked = false，
@@ -203,21 +239,7 @@ final class GameState: ObservableObject {
                     startRoundFrames += 1
                     guard startRoundFrames >= startRoundFallbackFrames else { return }
                 }
-                handLocked = false
-                initialHand = []
-                currentHand = ranks
-                plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
-                currentSignature = [:]
-                pendingSignature = [:]
-                pendingFrames = [:]
-                emptyFrames = [:]
-                cooldownUntil = [:]
-                lastPlayEvents = [:]
-                lastPlayTime = [:]
-                lowHandFrames = 0
-                isInRound = true
-                roundStartAt = Date().timeIntervalSince1970
-                recalculate()
+                armNewRound(ranks)
                 return
             }
             return

@@ -80,6 +80,8 @@ final class FrameReceiver: ObservableObject {
     private var handMissFrames = 0
     /// 上一帧的锁定状态（用于识别"新一局开牌"）
     private var lastLocked = false
+    /// v70：连续几帧看到结算页（2 帧确认，避免结算动画第一帧误判）
+    private var settleFrames = 0
     private let queue = DispatchQueue(label: "counter.recognize", qos: .userInitiated)
 
     /// 单帧在飞标志 + 待办标志（只在主线程读写）
@@ -316,6 +318,39 @@ final class FrameReceiver: ObservableObject {
             return
         }
 
+        // v70：结算页（四条贯穿屏幕的名次长条：青绿 / 亮橙）出现 = 这一局真打完了。
+        // 这是唯一的退局判据 —— 不能用"手牌区空了"：两帮四人里一个人出完牌后这一局还要接着打，
+        // 手牌空只代表"我打完了"（v69 用它退局，用户在残局被整盘归零）。
+        // 连续 2 帧确认（结算页会一直停到用户点"继续"，不差这一帧）。
+        let settle = image.cgImage.map { recognizer.settleScreen($0) } ?? false
+        if settle {
+            settleFrames += 1
+            if settleFrames >= 2 {
+                settleFrames = 0
+                // 上一局的一切都在这里断干净，下一局开牌从零开始
+                handCache = []
+                handSig = ""
+                handSigCount = 0
+                handPeak = []
+                handPeakCount = 0
+                handFlatFrames = 0
+                handMissFrames = 0
+                handStable = false
+                lastLocked = false
+                playsCache = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+                let idx = frameIndex
+                DispatchQueue.main.async {
+                    self.framesReceived = idx
+                    self.frameDims = dims
+                    self.state.overlayBlocked = false
+                    self.state.endRound()
+                }
+                return
+            }
+        } else {
+            settleFrames = 0
+        }
+
         // 1) 极轻量变化检测（v41：只在白卡区域上比，倒计时/头像动画不再触发）
         let changed = recognizer.sceneChanged(in: image)
 
@@ -444,15 +479,6 @@ final class FrameReceiver: ObservableObject {
             playsCache = [.partner: [], .left: [], .selfPlayer: [], .right: []]
         }
         let plays = playsCache
-        // v58：手牌缓存空着的时候，每帧都确认一次"手牌区是不是真的一张白卡都没有"。
-        // 这一帧没跑识别（画面没变化）也得算，否则退局判断永远等不到计数。
-        // v69：**每帧都量**手牌区有没有白卡，不再因为手Cache非空就跳过。
-        // 退局（= 这一局结束，面板归零）现在只看这个量：结算页会把手牌区整个盖住，
-        // 但识别偶尔还能从横条上误检出 1~2 张"牌"，于是旧逻辑永远等不到"手牌为空"，
-        // 面板就挂着上一局的数字一直到下一局发完牌（用户：「新开局不会刷新」）。
-        if let cg = image.cgImage {
-            hardEmptyNow = recognizer.handWhiteRatio(cg) < 0.06
-        }
         let playTotal = plays.values.reduce(0) { $0 + $1.count }
         // v53 诊断：把三家各自认到的牌直接打出来（左-右-上），出错时一眼能看出是漏张还是错点数
         let pShort = { (s: Seat) -> String in
@@ -512,8 +538,7 @@ final class FrameReceiver: ObservableObject {
                 self.bestFrameDims = dims
                 self.previewImage = image
             }
-            self.state.updateCurrentHand(hand, stable: self.handStable || self.state.handLocked,
-                                         hardEmpty: hardEmptyNow)
+            self.state.updateCurrentHand(hand, stable: self.handStable || self.state.handLocked)
             self.state.ingest(framePlays: plays, time: Date().timeIntervalSince1970)
             self.inRound = self.state.isInRound
         }
