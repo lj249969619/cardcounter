@@ -54,6 +54,15 @@ final class GameState: ObservableObject {
     private let clearSignatureAfterEmptyFrames = 4
     /// 各座位当前连续空帧数
     private var emptyFrames: [Seat: Int] = [:]
+    /// v65：上一次记账实际追加了哪几条，用于"同一张牌被反复读错"时替换而不是追加。
+    /// 实测：右家只出了一张 4♦，那张牌的角标分数骑在门槛附近，几帧分别读成 王 / 9 / 4，
+    /// 每换一个读法就被当成"又出了一手"追加上去，最后记成 王×2 + 9 + 4，
+    /// 剩余牌整排跟着错（王剩 1、9 剩 7）。牌一直摆在那儿没换过，就该以后一次读法为准。
+    private var lastPlayEvents: [Seat: [PlayEvent]] = [:]
+    /// 上一次记账的时刻。只有在这个窗口内的重读才算"同一张牌的另一个读法"，
+    /// 隔得久了就是这家人家真的又出了一手，要追加而不是替换。
+    private var lastPlayTime: [Seat: TimeInterval] = [:]
+    private let rereadWindow: TimeInterval = 4.0
     /// v53：4 帧/秒下 2 帧 = 0.5 秒就确认。出牌区已经改成几何法（先数张数再认点数），
     /// 单帧误报率极低，不需要再等 3 帧——等 3 帧正好会漏掉"只停一秒"的快牌。
     private let confirmFrames = 2
@@ -114,6 +123,8 @@ final class GameState: ObservableObject {
         currentSignature = [:]
         pendingSignature = [:]
         pendingFrames = [:]
+        lastPlayEvents = [:]
+        lastPlayTime = [:]
         emptyFrames = [:]
         cooldownUntil = [:]
         lowHandFrames = 0
@@ -202,6 +213,8 @@ final class GameState: ObservableObject {
                     pendingFrames = [:]
                     emptyFrames = [:]
                     cooldownUntil = [:]
+                    lastPlayEvents = [:]
+                    lastPlayTime = [:]
                     lowHandFrames = 0
                     isInRound = true
                     recalculate()
@@ -221,6 +234,8 @@ final class GameState: ObservableObject {
                 // 不在这里清就会出现"新局还带着上一局的出牌"。
                 plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
                 currentSignature = [:]
+                lastPlayEvents = [:]
+                lastPlayTime = [:]
                 currentHand = ranks
                 initialHand = ranks
                 handLocked = true
@@ -336,6 +351,9 @@ final class GameState: ObservableObject {
             if sig.isEmpty {
                 pendingSignature[seat] = nil
                 pendingFrames[seat] = 0
+                // v65：画面上这张牌已经没了 —— 这一手翻篇，下一次记账就是新的一手
+                lastPlayEvents[seat] = nil
+                lastPlayTime[seat] = nil
                 // 某座位连续若干帧都没牌 = 这一手已经翻篇，清掉"已记录签名"。
                 // 否则同一座位再出一手同点数的牌（例如先后各出一张 2）会被当成重复而漏记。
                 let e = (emptyFrames[seat] ?? 0) + 1
@@ -365,9 +383,15 @@ final class GameState: ObservableObject {
             // 现在只要新签名包含旧签名（同点数只多不少），就当成同一手又露出来一张，直接记。
             let base = pendingSignature[seat] ?? currentSignature[seat]
             let growing = base.map { isSuperset(sig, $0) } ?? false
+            // v65：这一次读法跟上一次记账是"同一张牌的另一个答案"吗？
+            // 条件是：牌一直没被换掉（中间没有空帧 → lastPlayEvents 还在）、
+            // 而且两次相隔不超过 rereadWindow。是的话就走替换，不追加。
+            let recent = time - (lastPlayTime[seat] ?? -999) <= rereadWindow
+            let reread = recent && !(lastPlayEvents[seat]?.isEmpty ?? true)
             // 冷却期内：只跟踪签名，不记牌（出牌画面会停留多帧）；但"张数变多"必须放行，
             // 否则第二张在冷却期里露出来就永久丢了。
-            guard time >= (cooldownUntil[seat] ?? 0) || growing else { continue }
+            // v65：替换重读也放行 —— 替换不会让计数变多，只会让读法收敛到最新的那一帧。
+            guard time >= (cooldownUntil[seat] ?? 0) || growing || reread else { continue }
             // 已是当前记录过的签名：不再记
             guard sig != currentSignature[seat] else { continue }
 
@@ -383,20 +407,30 @@ final class GameState: ObservableObject {
             }
             if (pendingFrames[seat] ?? 0) >= confirmFrames {
                 let sig = pendingSignature[seat] ?? sig
+                // v65：牌没换过（中间没有空帧）却又读出一个不同的结果 —— 这是同一张牌被重读，
+                // 先撤掉上一次记的那几条，再用这次的读法重记。不这么做，一张 4♦ 会被记成
+                // 王×2 + 9 + 4 四张牌。牌确实换过时（中间闪过空帧）上面已把记录清空，是追加。
+                if reread, let prev = lastPlayEvents[seat], !prev.isEmpty,
+                   let n = plays[seat]?.count, n >= prev.count {
+                    plays[seat]?.removeLast(prev.count)
+                }
                 // 硬上限：每座位每点数最多 8 张（2 副牌的全部）。
                 // 出牌画面停留时签名抖动会反复触发记账，没有上限就会记出 40 张这种荒谬值。
                 var recorded = 0
+                var fresh: [PlayEvent] = []
                 for r in sig {
                     let already = plays[seat, default: []].reduce(0) { $0 + ($1.rank == r ? 1 : 0) }
                     guard already < maxPerRankPerSeat else { continue }
                     // v60：王只有 4 张，记满就丢（推测出来的王最容易多记）
                     if r == Deck.joker && jokerRoom <= 0 { continue }
-                    plays[seat, default: []].append(
-                        PlayEvent(time: time, rank: r,
-                                  confidence: confidence[seat] ?? 0, seat: seat)
-                    )
+                    let ev = PlayEvent(time: time, rank: r,
+                                       confidence: confidence[seat] ?? 0, seat: seat)
+                    plays[seat, default: []].append(ev)
+                    fresh.append(ev)
                     recorded += 1
                 }
+                lastPlayEvents[seat] = fresh
+                lastPlayTime[seat] = time
                 currentSignature[seat] = recorded > 0 ? sig : []
                 pendingSignature[seat] = nil
                 pendingFrames[seat] = 0
