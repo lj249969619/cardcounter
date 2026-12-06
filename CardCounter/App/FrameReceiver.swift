@@ -301,6 +301,21 @@ final class FrameReceiver: ObservableObject {
             return
         }
 
+        // v68：聊天窗把右家出牌区和手牌右半整个盖住 —— 这一帧里那一片画面不存在。
+        // 硬着头皮跑识别，只会把聊天气泡和白色文字当成牌记进去（实拍：开着聊天打一局，
+        // 面板整排变 0、三家凭空记了一堆）。这里整帧丢弃：不记出牌、不判手牌空、不退局，
+        // 等聊天窗收起来自动接着记。被挡住这段时间别人出的牌会漏，这是画面没了的物理限制。
+        let covered = image.cgImage.map { recognizer.overlayCovered($0) } ?? false
+        if covered {
+            let idx = frameIndex
+            DispatchQueue.main.async {
+                self.framesReceived = idx
+                self.frameDims = dims
+                self.state.overlayBlocked = true
+            }
+            return
+        }
+
         // 1) 极轻量变化检测（v41：只在白卡区域上比，倒计时/头像动画不再触发）
         let changed = recognizer.sceneChanged(in: image)
 
@@ -476,6 +491,7 @@ final class FrameReceiver: ObservableObject {
             self.handBestScore = handBest
             self.state.dbg = dbg
             self.state.dbg2 = dbg2
+            self.state.overlayBlocked = false
             // v49 诊断：认不出手牌时，把"扩展真正送来的手牌区"缩成一条 288x22 的条画进悬浮窗。
             // 如果条上是牌（白块），说明帧没问题、是匹配参数不对；条上全是桌面纹理，
             // 说明录屏根本没把这块画面送过来（或画面整体偏移/缩放）。

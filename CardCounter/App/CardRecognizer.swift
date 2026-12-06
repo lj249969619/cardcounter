@@ -624,6 +624,44 @@ final class CardRecognizer {
         return Float(n) / Float(gw * gh)
     }
 
+    /// v68：画面右侧是不是被聊天窗/弹窗盖住了。
+    ///
+    /// 游戏内的聊天面板从屏幕中线拉出来，一整块**米色底 + 浅蓝气泡**，
+    /// 正好盖住右家整条出牌带和手牌右半 —— 那一片画面根本不存在，谁也认不出来，
+    /// 硬认只会把气泡和白色文字当成牌记进去（用户实拍：开着聊天打，面板整排变 0）。
+    /// 牌桌是深蓝格子布、牌面是中性白、按钮是红/蓝纯色，都不会出现大面积暖米色；
+    /// 实测：聊天窗 0.18、正常牌局 0.01、结算页 0.02，用一个 0.10 的门槛分得开。
+    /// 判成"被挡"以后整帧丢弃：不记出牌、不判手牌空、不退局，等聊天窗收起来再接着记。
+    func overlayCovered(_ cg: CGImage) -> Bool {
+        let W = CGFloat(cg.width), H = CGFloat(cg.height)
+        let r = CGRect(x: 0.36 * W, y: 0.18 * H, width: 0.46 * W, height: 0.62 * H).integral
+        guard r.width > 8, r.height > 8, let crop = cg.cropping(to: r) else { return false }
+        let gw = 80, gh = 48
+        guard let px = rawRGBA(crop, width: gw, height: gh) else { return false }
+        var beige = 0
+        for i in stride(from: 0, to: gw * gh * 4, by: 4) {
+            let rr = Int(px[i]), gg = Int(px[i + 1]), bb = Int(px[i + 2])
+            if rr > 185, gg > 165, bb > 135, rr - bb > 22, gg - bb > 8 { beige += 1 }
+        }
+        return Float(beige) / Float(gw * gh) >= 0.10
+    }
+
+    /// 80x48 的 RGBA 降采样（判断"这块画面是什么颜色"用，只需几十微秒）
+    private func rawRGBA(_ cg: CGImage, width: Int, height: Int) -> [UInt8]? {
+        var buf = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = buf.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: width, height: height,
+                                      bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            ctx.interpolationQuality = .low
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            return true
+        }
+        return ok ? buf : nil
+    }
+
     // MARK: - 出牌区（v53：几何法）
 
     /// 三个出牌位的「牌面横带」（像素坐标，按 1334x750 标定）。
@@ -1463,8 +1501,7 @@ final class CardRecognizer {
     }
 
     /// CGImage -> 网格灰度（0...1，不归一化），用于帧间像素差。
-    private func rawGray(_ cg: CGImage, width: Int, height: Int) -> [Float]? {
-        let cs = CGColorSpaceCreateDeviceGray()
+    private func rawGray(_ cg: CGImage, width: Int, height: Int) -> [Float]? {        let cs = CGColorSpaceCreateDeviceGray()
         guard let ctx = CGContext(data: nil, width: width, height: height,
                                   bitsPerComponent: 8, bytesPerRow: width,
                                   space: cs, bitmapInfo: CGImageAlphaInfo.none.rawValue)

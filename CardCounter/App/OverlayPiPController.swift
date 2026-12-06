@@ -201,12 +201,24 @@ final class OverlayPiPController: NSObject, AVPictureInPictureControllerDelegate
             UIColor(white: 1.0, alpha: 0.14).setFill()
             ctx.fill(CGRect(x: 0, y: 16, width: size.width, height: 1))
             // 点数表头（横排对齐）
-            for (i, r) in displayRanks.enumerated() {
-                let label = r
-                (label as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: labelY, width: cellW, height: 12),
-                    withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .medium),
-                                     .foregroundColor: UIColor(red: 0.62, green: 0.82, blue: 0.98, alpha: 1),
+            if state.overlayBlocked {
+                // v68：被聊天窗挡住时，表头整条换成红底提示 —— 悬浮窗只有 300x80，
+                // 没有多余的行可以加，正好用表头这一条（不占高度，一眼就能看见）。
+                UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 16))
+                ("右侧被聊窗挡住 · 暂停记牌" as NSString).draw(
+                    in: CGRect(x: 0, y: 1, width: size.width, height: 14),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .bold),
+                                     .foregroundColor: UIColor.white,
                                      .paragraphStyle: center])
+            } else {
+                for (i, r) in displayRanks.enumerated() {
+                    let label = r
+                    (label as NSString).draw(in: CGRect(x: x0 + CGFloat(i) * cellW, y: labelY, width: cellW, height: 12),
+                        withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .medium),
+                                         .foregroundColor: UIColor(red: 0.62, green: 0.82, blue: 0.98, alpha: 1),
+                                         .paragraphStyle: center])
+                }
             }
             // 第一行=全局剩余（黄色数字，无标签）；后三行=上/左/右各点数出了几张（单字标签，只记张数）
             for (row, name) in rowNames.enumerated() {

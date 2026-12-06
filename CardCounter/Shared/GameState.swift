@@ -28,6 +28,8 @@ final class GameState: ObservableObject {
     /// 让用户截一张悬浮窗就能看出"录屏到底有没有把手牌送过来"。
     @Published var handStrip: UIImage?
     @Published var isRecording = false
+    /// v68：画面右侧被聊天窗/弹窗挡住（整帧丢弃中）。悬浮窗表头会变成红底提示。
+    @Published var overlayBlocked = false
     @Published var lastUpdate: Date?
     /// 牌副数：1 = 54 张（单副），2 = 108 张（两副牌玩法，每点数 8 张、双王各 2 张）
     // 固定 2 副牌（108 张）
@@ -184,13 +186,13 @@ final class GameState: ObservableObject {
                     emptyHandFrames += 1
                 }
                 if emptyHandFrames >= exitRoundAfterFrames {
-                    isInRound = false
-                    handLocked = false
+                    // v68：这一局结束了 —— 面板当场归零，回到"开局前"。
+                    // 旧版只把 isInRound/handLocked 置回 false，plays 和 currentHand 留着不动，
+                    // 于是结算页、甚至下一局的"已准备"界面上，挂的还是上一局的数字
+                    // （用户：「牌局结束不会自动刷新」）。
                     emptyHandFrames = 0
-                    pendingSignature = [:]
-                    pendingFrames = [:]
-                    emptyFrames = [:]
-                    cooldownUntil = [:]
+                    newGame()
+                    roundStartAt = 0
                 }
             } else {
                 emptyHandFrames = 0

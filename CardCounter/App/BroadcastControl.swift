@@ -12,9 +12,11 @@ enum BroadcastControl {
     /// 启动前调用：清掉上一次留下的停止标记，
     /// 否则新一次广播刚启动就读到旧标记、立刻自己停掉（会弹出"直播已停止"）
     static func clearStopRequest() {
-        // v63：顺手把上一轮的所有临时文件清干净（含最新帧 JPEG），
-        // 这样"关闭录屏后自动清理"在异常退出（被划掉/崩溃）时也能补上
-        Cache.purge()
+        // v68：只删停止标记本身。最新帧 JPEG / 心跳 / 启动戳都是覆盖写的单文件，
+        // 不会越积越大，没有清理的必要（上一版为它们专门写了一个 Cache.purge）。
+        if let url = Config.stopRequestURL {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// 请求扩展结束广播
@@ -26,11 +28,6 @@ enum BroadcastControl {
             CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName(Config.stopNotification as CFString),
             nil, nil, true)
-        // v63：2 秒后把容器里的临时文件（最新帧 JPEG + 心跳 + 启动戳）清掉。
-        // 不能立刻清：停止标记刚写下去，扩展可能还没读到，得留一点时间给它收尾。
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
-            Cache.purge()
-        }
     }
 
     /// 心跳：悬浮窗每次重绘写一次时间戳（0.5 秒一次）。
