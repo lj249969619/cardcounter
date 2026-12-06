@@ -673,25 +673,36 @@ final class CardRecognizer {
             // 「出 KK 认成王王」就是这么来的。现在两个方向都算，按质量取高的那个。
             var bestRanks: [String] = []
             var bestQ: Float = -1
+            var bestSlots = 0
+            var bestHitXs: [Int] = []
             var bestFlip = flips[0]
             for f in flips {
-                let (ranks, q) = ranksInBand(cg, band: band, flipV: f)
-                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = f }
+                let (ranks, q, slots, hxs) = ranksInBand(cg, band: band, flipV: f)
+                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = f; bestSlots = slots; bestHitXs = hxs }
             }
             // 方向已锁的情况：如果锁定方向只认出一堆"王"（平均分很低），
             // 说明方向其实锁反了 —— 再试一次反方向，谁像真牌用谁。
             if flips.count == 1, !bestRanks.isEmpty,
                bestQ / Float(max(bestRanks.count, 1)) < 0.78 {
-                let (ranks, q) = ranksInBand(cg, band: band, flipV: !flips[0])
-                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = !flips[0] }
+                let (ranks, q, slots, hxs) = ranksInBand(cg, band: band, flipV: !flips[0])
+                if q > bestQ { bestQ = q; bestRanks = ranks; bestFlip = !flips[0]; bestSlots = slots; bestHitXs = hxs }
             }
             // v63：王走单独通道。几何法（白列剖面）对王是结构性失效，
             // 所以这里再问一次「这条带子的牌沿上有没有竖排 JOKER」。
             // 只有几何法一个王都没认出来时才补，避免同一次出牌被记两次。
-            if !bestRanks.contains(Deck.joker) {
-                var jn = jokersInBand(cg, band: band, flipV: bestFlip)
+            //
+            // v67：原来的条件只有「没认出王」——**任何含数字牌的一手都会进来**，
+            // 而王模板在数字牌的角标上也能打到 0.90（实拍：左家出单张 ♣8，
+            // 面板同时记成「王 1 + 8 1」，王的总数凭空多一张，用户两帧连拍）。
+            // 现在改成两条硬门：
+            //   1) 只有簇里还有**没认主的槽位**才可能是王（5 张牌只认出 4 个点数）；
+            //      簇宽反解出的每张都被点数占满，就说明这手没有王，不再问。
+            //   2) 即使有空槽，王候选也不能落在**已认出点数的那张牌**的左沿上。
+            let needJoker = bestSlots <= 0 || bestRanks.count < bestSlots
+            if needJoker, !bestRanks.contains(Deck.joker) {
+                var jn = jokersInBand(cg, band: band, flipV: bestFlip, takenXs: bestHitXs)
                 if jn == 0, flips.count == 1 {
-                    jn = jokersInBand(cg, band: band, flipV: !bestFlip)
+                    jn = jokersInBand(cg, band: band, flipV: !bestFlip, takenXs: bestHitXs)
                 }
                 if jn > 0 {
                     bestRanks.append(contentsOf: [String](repeating: Deck.joker, count: jn))
@@ -724,7 +735,8 @@ final class CardRecognizer {
     /// 第 2 条是关键：叠着的王右边紧贴着下一张牌，点数就印在那儿，
     /// 一条"竖向花体 + 右边马上出现大点数"的白卡边，只可能是王。
     /// 用户三帧实拍回归：2 张真王全命中，7 个出牌位 0 误检。
-    private func jokersInBand(_ cg: CGImage, band: CGRect, flipV: Bool) -> Int {
+    private func jokersInBand(_ cg: CGImage, band: CGRect, flipV: Bool,
+                              takenXs: [Int] = []) -> Int {
         guard playedJoker.count > 0, playedNumeric.count > 0 else { return 0 }
         let W = CGFloat(cg.width)
         let s = W / 1334.0
@@ -791,6 +803,11 @@ final class CardRecognizer {
                         }
                       }
                       if rbest >= 0.62 { continue }
+                      // v67：这个位置已经站着**一张认出了点数的牌**，王就不在这儿。
+                      // 王的竖排 JOKER 贴在牌的最左沿，数字牌的左沿也在同一列，
+                      // 于是王模板会在数字牌的角标上打出 0.90 —— 同一张牌被数成两张。
+                      // 一格的牌距是 19.3px ≈ 16.6 格，真王与邻牌至少隔这么远，5 格内必然是同一张。
+                      if takenXs.contains(where: { abs($0 - x) <= 5 }) { continue }
                       hitXs.append(x)
                     }
                   }
@@ -814,14 +831,17 @@ final class CardRecognizer {
 
     /// 一个出牌位：白卡列剖面定簇 -> 簇宽数张数 -> 逐张角标 -> 无点数即王。
     /// 返回 (认到的牌, 质量)。质量 = 每张牌最佳 NCC 之和，只用于「哪个翻转方向更像真牌」的比较。
-    private func ranksInBand(_ cg: CGImage, band: CGRect, flipV: Bool) -> ([String], Float) {
+    /// v67：返回值多了 `slots`（簇宽反解出的槽位数）和 `hitXs`（**认出点数**的槽的左沿格坐标）。
+    /// 前者用来判断"这一簇的每一张是不是都有主了"，后者用来挡"同一张牌被数成两张"。
+    private func ranksInBand(_ cg: CGImage, band: CGRect, flipV: Bool)
+        -> ([String], Float, Int, [Int]) {
         let W = CGFloat(cg.width)
         let s = W / 1334.0
         let px = CGRect(x: band.minX * s, y: band.minY * s,
                         width: band.width * s, height: band.height * s).integral
         guard px.width > 80, px.height > 50,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
-              let crop = cg.cropping(to: px) else { return ([], -1) }
+              let crop = cg.cropping(to: px) else { return ([], -1, 0, []) }
 
         // 28x34 的牌角窗口映射成 24x24 网格（与出牌模板同一标定）
         let gw = Int(24 * px.width / (28 * s))
@@ -829,7 +849,7 @@ final class CardRecognizer {
         guard gw > 40, gh > 40,
               let grids = buildGrids(crop, width: gw, height: gh,
                                      withBright: true, flipV: flipV)
-        else { return ([], -1) }
+        else { return ([], -1, 0, []) }
         let buf = grids.buf
         let bright = grids.bright
         let stride = gw + 1
@@ -868,7 +888,7 @@ final class CardRecognizer {
                 merged.append(r)
             }
         }
-        guard let span = merged.max(by: { ($0.1 - $0.0) < ($1.1 - $1.0) }) else { return ([], -1) }
+        guard let span = merged.max(by: { ($0.1 - $0.0) < ($1.1 - $1.0) }) else { return ([], -1, 0, []) }
 
         // 2) 簇宽反解张数：宽 = 卡宽 + (N-1)×牌距
         let cellW = 28 * s / 24
@@ -878,7 +898,7 @@ final class CardRecognizer {
         // v53 只要有一簇白列就当"这里有牌"，于是左家牌堆的亮边、读秒/剩余张数
         // 角标的窄白条都会被当成 1 张牌；认不出点数就走"记王"兜底 ——
         // 用户报的「没出牌却识别出一张」就是这么来的。窄于 70px 直接判空。
-        guard clusterW >= 70 * s else { return ([], -1) }
+        guard clusterW >= 70 * s else { return ([], -1, 0, []) }
 
         // v55 硬校验 2：牌竖着是 110px 连续白卡，同时把「牌顶行」量出来。
         //  · 读秒数字/剩余角标在带内只占 50~60px，过不了这一关；
@@ -895,7 +915,7 @@ final class CardRecognizer {
                 if topRow < 0, n >= 0.5 { topRow = j }
             }
         }
-        guard CGFloat(whiteRows) * (34 * s / 24) >= 85 * s else { return ([], -1) }
+        guard CGFloat(whiteRows) * (34 * s / 24) >= 85 * s else { return ([], -1, 0, []) }
         let cardTop = max(0, topRow)
 
         // v61：几何关卡过了，再要一张"颜色"通行证。
@@ -906,7 +926,7 @@ final class CardRecognizer {
         // 这里数的是"亮且中性"(R≈G≈B)的像素：牌面白底占比很高，
         // 橙金面板/按钮全是饱和色，中性白只有 0.01~0.04。
         guard let nbGrid = buildNeutralGrid(crop, width: gw, height: gh, flipV: flipV)
-        else { return ([], -1) }
+        else { return ([], -1, 0, []) }
 
         var n = Int(((clusterW - playedCardW * s) / (playedPitch * s)).rounded()) + 1
         n = max(1, min(n, 20))
@@ -915,6 +935,7 @@ final class CardRecognizer {
         let ranks = played.ranks
         let cnt = ranks.count
         var out: [String] = []
+        var hitXs: [Int] = []
         var quality: Float = 0
         buf.withUnsafeBufferPointer { bp in
             bright.withUnsafeBufferPointer { wp in
@@ -962,6 +983,7 @@ final class CardRecognizer {
                             // 不再需要这条靠"白"猜的退路。认不出就空着，宁漏不错。
                             if best >= 0.75 {
                                 out.append(name)
+                                hitXs.append(cx)
                             }
                         }
                     }
@@ -969,7 +991,7 @@ final class CardRecognizer {
                 }
             }
         }
-        return (out, quality)
+        return (out, quality, n, hitXs)
     }
 
     // MARK: - 核心匹配
