@@ -109,6 +109,9 @@ final class GameState: ObservableObject {
     /// v71：连续几帧手牌区几乎没有牌（<12 张）。兜底必须看"从几乎没有一下变成满手"这个跃变，
     /// 只看张数会被"多认"骗（见 updateCurrentHand 里的说明）
     private var lowHandRun = 0
+    /// v72：本局我手上**出现过**的点数。一局之内手牌只会变少，绝不会冒出本局从没有过的点数；
+    /// 而手牌匹配的假命中都贴着真牌角标（同一个点数），也不会凭空造出新点数。
+    private var seenRanks: Set<String> = []
 
     /// v60：这一局还能记几张"王"。
     /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
@@ -141,6 +144,7 @@ final class GameState: ObservableObject {
         lowHandFrames = 0
         fullHandFrames = 0
         lowHandRun = 0
+        seenRanks = []
         lastUpdate = nil
         handStrip = nil
     }
@@ -182,6 +186,7 @@ final class GameState: ObservableObject {
         fullHandFrames = 0
         lowHandRun = 0
         startRoundFrames = 0
+        seenRanks = Set(ranks)
         isInRound = true
         roundStartAt = Date().timeIntervalSince1970
         recalculate()
@@ -219,16 +224,42 @@ final class GameState: ObservableObject {
                 // 画面里还有牌、只是这一帧没认出来（方向/翻转错、手指挡住）—— 什么都不做
                 return
             }
-            // v70 兜底：手牌区又出现"接近满手"的一手牌（≥24 张）= 新一局已经发完牌。
-            // 结算页一闪而过没抓到、或者结算后秒点"继续"，靠这条把上一局清干净重开；
-            // 不这么做的话 handLocked 一直为 true，新一局的手牌永远读不进来。
+            // 本局已经打了多久（秒）。开局静默期/早期补全都用它做门外。
+            let roundAge = roundStartAt > 0 ? Date().timeIntervalSince1970 - roundStartAt : 999
+
+            // v72：**开局头几秒补全手牌**（这条是 v72 的主要修法）。
+            // 发牌分两批下，锁早了就会少算两三张，整局「剩余」跟着永久偏
+            // （用户 v72 那局实拍：面板 王=4 而手上明明有 1 张王、4=7 而手上是 2 张 4，
+            //  即锁定在 24 张上，真手牌 26 张）。这时画面里还没人出过牌，
+            // 所以"来了一手更大的"只可能是后发的牌 —— 直接换掉，**不重开一局、
+            // 不清出牌、不重启静默期**。
             //
-            // v71 修正：光看张数会被"多认"骗死。手牌是均匀铺满整行的，
-            // 稀疏时牌与牌之间的白缝会被多认成牌 —— 实测真手牌 21 张，识别给 25 张，
-            // 25 ≥ 24 就让这条兜底每两帧重开一局，三家出牌永远被清空
-            //（用户实拍：面板上/左/右三行全空，只剩手牌的扣减还在）。
-            // 现在要求**跃变**：手牌区先连续 3 帧几乎没牌（<12），再变满手 —— 那才是发新牌。
-            if ranks.count >= minHandToStartRound && prevLowRun >= 3 {
+            // 旧版走的是下面那条兜底（≥24 张就 armNewRound），于是开局这几秒反复重开：
+            // 每重开一次清一次出牌 + 重启 1.5s 静默期，再锁一次又清一次
+            //（用户："开牌能识别手牌，然后刷新重置了"→"又刷新，出牌不能识别了"）。
+            let noPlaysYet = plays.values.allSatisfy { $0.isEmpty }
+            if isInRound, roundAge <= 10, noPlaysYet,
+               ranks.count > initialHand.count, ranks.count <= 27 {
+                initialHand = ranks
+                currentHand = ranks
+                seenRanks.formUnion(ranks)
+                recalculate()
+                return
+            }
+
+            // v70 兜底：手牌区又出现"接近满手"的一手牌（≥24 张）= 新一局已经发完牌。
+            // 结算页一闪而过没抓到、或者结算后秒点"继续"，靠这条把上一局清干净重开。
+            //
+            // v71/v72：光看张数会被骗死 —— 每局开牌本来就是 26~27 张，而手牌锁在 24 张时
+            // 后两张一露头就变成"≥24 的新一手"，于是开局那几秒每 3 帧重开一次，
+            // 三家出牌永远被清空（面板上/左/右三行全空，只剩手牌扣减）。
+            // 现在加三道门，只有真换局才过：
+            //   ① 手牌区先连续 6 帧几乎没牌（结算页/等待准备，约 1.5 秒）；
+            //   ② 本局已经打了 ≥30 秒（新一局必然是上一局打完之后的事，开局几秒内不可能）；
+            //   ③ 这一手带进了本局从没有过的点数（假命中不会造新点数）。
+            let freshRanks = Set(ranks).subtracting(seenRanks)
+            if ranks.count >= minHandToStartRound, prevLowRun >= 6,
+               roundAge >= 30, freshRanks.count >= 2 {
                 fullHandFrames += 1
                 if fullHandFrames >= 3 {
                     fullHandFrames = 0
@@ -265,23 +296,29 @@ final class GameState: ObservableObject {
         if canLock && stable {
             lowHandFrames += 1
             if lowHandFrames >= lockHandAfterFrames {
-                // v58：新锁一手牌 = 新一局，把上一局的三家出牌记录清干净。
-                // 退局时把 handLocked 置成 false 了，重开走的是这条分支（不是下面那条），
-                // 不在这里清就会出现"新局还带着上一局的出牌"。
-                plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
-                currentSignature = [:]
-                lastPlayEvents = [:]
-                lastPlayTime = [:]
+                // v72：**只有真换了一局**才清三家出牌、才重启开局静默期。
+                // 旧版每次锁手牌都清一遍 —— 而 armNewRound 会把 handLocked 置回 false，
+                // 于是"重开一局"之后必然再锁一次、把刚记的出牌又清一遍，
+                // 两次 1.5s 静默期叠起来三秒不记牌
+                //（用户："又刷新，识别了手牌出牌不能识别了"）。
+                let freshRound = !isInRound
+                if freshRound {
+                    plays = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+                    currentSignature = [:]
+                    lastPlayEvents = [:]
+                    lastPlayTime = [:]
+                    pendingSignature = [:]
+                    pendingFrames = [:]
+                    emptyFrames = [:]
+                    cooldownUntil = [:]
+                    roundStartAt = Date().timeIntervalSince1970
+                }
                 currentHand = ranks
                 initialHand = ranks
+                seenRanks = Set(ranks)
                 handLocked = true
                 isInRound = true
-                roundStartAt = Date().timeIntervalSince1970
                 lowHandFrames = 0
-                pendingSignature = [:]
-                pendingFrames = [:]
-                emptyFrames = [:]
-                cooldownUntil = [:]
                 recalculate()
             }
         } else {

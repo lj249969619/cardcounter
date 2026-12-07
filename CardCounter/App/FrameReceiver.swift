@@ -80,6 +80,10 @@ final class FrameReceiver: ObservableObject {
     private var handMissFrames = 0
     /// 上一帧的锁定状态（用于识别"新一局开牌"）
     private var lastLocked = false
+    /// v72：锁定之后过了多少帧。开局头 10 秒强制重读手牌 ——
+    /// 发牌分两批，锁早了会少算两三张，而手牌区一旦静止就不再重读，
+    /// 那样"补全"永远等不到后发的那两张（整局剩余跟着偏）。
+    private var framesSinceLock = 0
     /// v70：连续几帧看到结算页（2 帧确认，避免结算动画第一帧误判）
     private var settleFrames = 0
     private let queue = DispatchQueue(label: "counter.recognize", qos: .userInitiated)
@@ -370,8 +374,12 @@ final class FrameReceiver: ObservableObject {
             handStable = false
         }
         lastLocked = lockedNow
+        // v72：锁定后头 40 帧（约 10 秒）不论画面变没变都重读手牌，
+        // 给"开局补全"（GameState 里那条：来了一手更大的就换掉 initialHand）机会
+        if lockedNow { framesSinceLock += 1 } else { framesSinceLock = 0 }
+        let warmHand = lockedNow && framesSinceLock <= 40
         let needHand = (lockedNow
-            ? changed.hand > 0.020
+            ? (changed.hand > 0.020 || warmHand)
             : (changed.hand > 0.020 || !handStable || frameIndex % 40 == 1))
             || handMissFrames > 0          // v58：上一帧读失败就立刻重试（静止画面也不会卡住）
         var handReadFailed = false
@@ -490,7 +498,7 @@ final class FrameReceiver: ObservableObject {
         let slots = recognizer.lastPlaySlots
         let slotsStr = [Seat.left, .right, .partner]
             .map { "\(slots[$0] ?? 0)" }.joined(separator: "/")
-        let dbg = "v69 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
+        let dbg = "v72 \(orientationTag) \(recognizer.flipTag)/\(recognizer.lastPlayFlip) F\(frameIndex)"
             + " \(dims) \(ageStr)s 手\(hand.count)=\(recognizer.lastHandNumeric)+\(recognizer.lastHandJokers)"
             + " 王模\(recognizer.lastTemplJokers)"
             + (handReadFailed ? " 读失!" : "")
@@ -546,6 +554,7 @@ final class FrameReceiver: ObservableObject {
 
     func reset() {
         handCache = []
+        framesSinceLock = 0
         playsCache = [.partner: [], .left: [], .selfPlayer: [], .right: []]
         handStable = false
         frameIndex = 0
