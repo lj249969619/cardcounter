@@ -106,6 +106,9 @@ final class GameState: ObservableObject {
     private var lowHandFrames = 0
     /// v70：连续几帧手牌区出现满手牌（≥24 张）—— 用来兜底判"新一局发完牌了"
     private var fullHandFrames = 0
+    /// v71：连续几帧手牌区几乎没有牌（<12 张）。兜底必须看"从几乎没有一下变成满手"这个跃变，
+    /// 只看张数会被"多认"骗（见 updateCurrentHand 里的说明）
+    private var lowHandRun = 0
 
     /// v60：这一局还能记几张"王"。
     /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
@@ -137,6 +140,7 @@ final class GameState: ObservableObject {
         cooldownUntil = [:]
         lowHandFrames = 0
         fullHandFrames = 0
+        lowHandRun = 0
         lastUpdate = nil
         handStrip = nil
     }
@@ -176,6 +180,7 @@ final class GameState: ObservableObject {
         lastPlayTime = [:]
         lowHandFrames = 0
         fullHandFrames = 0
+        lowHandRun = 0
         startRoundFrames = 0
         isInRound = true
         roundStartAt = Date().timeIntervalSince1970
@@ -195,6 +200,10 @@ final class GameState: ObservableObject {
     func updateCurrentHand(_ raw: [String], stable: Bool = true) {
         let ranks = Deck.norm(raw)
         let canLock = ranks.count >= minHandToLock
+        // v71：手牌区"几乎没有牌"已经持续了几帧（本帧更新后）。下面判新局要用**上一帧**的值，
+        // 所以在改动前先存一份。
+        let prevLowRun = lowHandRun
+        if ranks.count < minHandToLock { lowHandRun += 1 } else { lowHandRun = 0 }
 
         // v30 核心：手牌只在开局锁定一次。
         // 锁定后每帧识别仍继续（只为辨认"是不是换了一局"：手牌区重新出现满手牌），
@@ -213,11 +222,17 @@ final class GameState: ObservableObject {
             // v70 兜底：手牌区又出现"接近满手"的一手牌（≥24 张）= 新一局已经发完牌。
             // 结算页一闪而过没抓到、或者结算后秒点"继续"，靠这条把上一局清干净重开；
             // 不这么做的话 handLocked 一直为 true，新一局的手牌永远读不进来。
-            // 连续 2 帧才算（手牌带里不可能凭空冒出 24 个白块，抖动误判也过不了两帧）。
-            if ranks.count >= minHandToStartRound {
+            //
+            // v71 修正：光看张数会被"多认"骗死。手牌是均匀铺满整行的，
+            // 稀疏时牌与牌之间的白缝会被多认成牌 —— 实测真手牌 21 张，识别给 25 张，
+            // 25 ≥ 24 就让这条兜底每两帧重开一局，三家出牌永远被清空
+            //（用户实拍：面板上/左/右三行全空，只剩手牌的扣减还在）。
+            // 现在要求**跃变**：手牌区先连续 3 帧几乎没牌（<12），再变满手 —— 那才是发新牌。
+            if ranks.count >= minHandToStartRound && prevLowRun >= 3 {
                 fullHandFrames += 1
-                if fullHandFrames >= 2 {
+                if fullHandFrames >= 3 {
                     fullHandFrames = 0
+                    lowHandRun = 0
                     armNewRound(ranks)
                 }
                 return
