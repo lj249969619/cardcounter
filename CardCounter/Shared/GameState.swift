@@ -104,14 +104,12 @@ final class GameState: ObservableObject {
     private let lockHandAfterFrames = 3
     /// v46：锁定后判断"手牌是不是真的没了"（退出对局用），连续 3 次空才退
     private var lowHandFrames = 0
-    /// v70：连续几帧手牌区出现满手牌（≥24 张）—— 用来兜底判"新一局发完牌了"
-    private var fullHandFrames = 0
-    /// v71：连续几帧手牌区几乎没有牌（<12 张）。兜底必须看"从几乎没有一下变成满手"这个跃变，
-    /// 只看张数会被"多认"骗（见 updateCurrentHand 里的说明）
-    private var lowHandRun = 0
     /// v72：本局我手上**出现过**的点数。一局之内手牌只会变少，绝不会冒出本局从没有过的点数；
     /// 而手牌匹配的假命中都贴着真牌角标（同一个点数），也不会凭空造出新点数。
     private var seenRanks: Set<String> = []
+    /// v73：上一帧识别到的手牌张数。判"换了一局"要看**跃变**：
+    /// 上一帧还是 0~5 张，这一帧突然 27 张 —— 那是发牌；多认两三张的漂移差值只有个位数。
+    private var lastHandCount = 0
 
     /// v60：这一局还能记几张"王"。
     /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
@@ -142,9 +140,8 @@ final class GameState: ObservableObject {
         emptyFrames = [:]
         cooldownUntil = [:]
         lowHandFrames = 0
-        fullHandFrames = 0
-        lowHandRun = 0
         seenRanks = []
+        lastHandCount = 0
         lastUpdate = nil
         handStrip = nil
     }
@@ -183,10 +180,9 @@ final class GameState: ObservableObject {
         lastPlayEvents = [:]
         lastPlayTime = [:]
         lowHandFrames = 0
-        fullHandFrames = 0
-        lowHandRun = 0
         startRoundFrames = 0
         seenRanks = Set(ranks)
+        lastHandCount = ranks.count
         isInRound = true
         roundStartAt = Date().timeIntervalSince1970
         recalculate()
@@ -205,10 +201,9 @@ final class GameState: ObservableObject {
     func updateCurrentHand(_ raw: [String], stable: Bool = true) {
         let ranks = Deck.norm(raw)
         let canLock = ranks.count >= minHandToLock
-        // v71：手牌区"几乎没有牌"已经持续了几帧（本帧更新后）。下面判新局要用**上一帧**的值，
-        // 所以在改动前先存一份。
-        let prevLowRun = lowHandRun
-        if ranks.count < minHandToLock { lowHandRun += 1 } else { lowHandRun = 0 }
+        // v73：跃变量要在本帧覆盖之前算
+        let prevHandCount = lastHandCount
+        lastHandCount = ranks.count
 
         // v30 核心：手牌只在开局锁定一次。
         // 锁定后每帧识别仍继续（只为辨认"是不是换了一局"：手牌区重新出现满手牌），
@@ -253,22 +248,22 @@ final class GameState: ObservableObject {
             // v71/v72：光看张数会被骗死 —— 每局开牌本来就是 26~27 张，而手牌锁在 24 张时
             // 后两张一露头就变成"≥24 的新一手"，于是开局那几秒每 3 帧重开一次，
             // 三家出牌永远被清空（面板上/左/右三行全空，只剩手牌扣减）。
-            // 现在加三道门，只有真换局才过：
-            //   ① 手牌区先连续 6 帧几乎没牌（结算页/等待准备，约 1.5 秒）；
-            //   ② 本局已经打了 ≥30 秒（新一局必然是上一局打完之后的事，开局几秒内不可能）；
-            //   ③ 这一手带进了本局从没有过的点数（假命中不会造新点数）。
+            //
+            // v73：判据换成**跃变**（用户实拍：结算页点"继续"按得快，面板挂着上一局的数字
+            // 一直到新一局发完牌都不刷新）。原来要求"手牌区先空 6 帧 + 本局已打 30 秒"，
+            // 点得快时结算页可能只被采到 0~1 帧，空帧数永远到不了 6，兜底一次都不触发。
+            // 现在只看：上一帧还是 0~11 张，这一帧突然 ≥24 张 —— 只有真发牌才有这么大的跳幅
+            //（多认/少认的漂移只有 2~4 张，v71 那局恒 25 张的跳幅是 0）。
             let freshRanks = Set(ranks).subtracting(seenRanks)
-            if ranks.count >= minHandToStartRound, prevLowRun >= 6,
-               roundAge >= 30, freshRanks.count >= 2 {
-                fullHandFrames += 1
-                if fullHandFrames >= 3 {
-                    fullHandFrames = 0
-                    lowHandRun = 0
-                    armNewRound(ranks)
-                }
+            let jump = ranks.count - prevHandCount
+            if ranks.count >= minHandToStartRound, jump >= 12,
+               roundAge >= 10, freshRanks.count >= 1 {
+                // 当场重开，不再等第二帧：跃变本身就是"发牌"的独占特征
+                //（假命中凑不出 24 张、多认漂移只有 2~4 张），
+                // 而等第二帧时上一帧的张数已被覆盖、jump 归零，反而永远等不到。
+                armNewRound(ranks)
                 return
             }
-            fullHandFrames = 0
             if !isInRound {
                 // v52：上一局打完（手牌清空已退出对局），现在又看到一手牌 = 新一局开牌。
                 // 必须解锁重认 —— 旧代码只有手动点"新局"才 handLocked = false，
