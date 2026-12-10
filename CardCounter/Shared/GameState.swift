@@ -110,6 +110,13 @@ final class GameState: ObservableObject {
     /// v73：上一帧识别到的手牌张数。判"换了一局"要看**跃变**：
     /// 上一帧还是 0~5 张，这一帧突然 27 张 —— 那是发牌；多认两三张的漂移差值只有个位数。
     private var lastHandCount = 0
+    /// v74：本局我的手牌**曾经**去过"几乎没有牌"（≤3 张）。
+    /// 这是"这局我打完了"的证据 —— 真发新牌之前，手牌一定会先空掉；
+    /// 而多认/少认造成的漂移永远到不了 3 张。
+    /// 单看张数跃变还不够：结算页的亮色按钮会被误认成十几张牌，
+    /// 于是"上一帧 20 张、这一帧 27 张"跳幅只有 7，跃变判据就不响了（用户实拍仍不刷新）。
+    private var selfOut = false
+    private var selfOutFrames = 0
 
     /// v60：这一局还能记几张"王"。
     /// 两副牌一共 4 张王，而我方开局手牌里的王已经先扣掉了。
@@ -142,6 +149,8 @@ final class GameState: ObservableObject {
         lowHandFrames = 0
         seenRanks = []
         lastHandCount = 0
+        selfOut = false
+        selfOutFrames = 0
         lastUpdate = nil
         handStrip = nil
     }
@@ -183,6 +192,8 @@ final class GameState: ObservableObject {
         startRoundFrames = 0
         seenRanks = Set(ranks)
         lastHandCount = ranks.count
+        selfOut = false
+        selfOutFrames = 0
         isInRound = true
         roundStartAt = Date().timeIntervalSince1970
         recalculate()
@@ -204,6 +215,14 @@ final class GameState: ObservableObject {
         // v73：跃变量要在本帧覆盖之前算
         let prevHandCount = lastHandCount
         lastHandCount = ranks.count
+        // v74：手牌"几乎为空"连续 2 帧 → 记下"这局我打完了"。放在所有早退之前，
+        // 因为手牌全空时 ranks 是空数组，下面第一句 if 就会 return。
+        if ranks.count <= 3 {
+            selfOutFrames += 1
+            if selfOutFrames >= 2 { selfOut = true }
+        } else {
+            selfOutFrames = 0
+        }
 
         // v30 核心：手牌只在开局锁定一次。
         // 锁定后每帧识别仍继续（只为辨认"是不是换了一局"：手牌区重新出现满手牌），
@@ -256,7 +275,7 @@ final class GameState: ObservableObject {
             //（多认/少认的漂移只有 2~4 张，v71 那局恒 25 张的跳幅是 0）。
             let freshRanks = Set(ranks).subtracting(seenRanks)
             let jump = ranks.count - prevHandCount
-            if ranks.count >= minHandToStartRound, jump >= 12,
+            if ranks.count >= minHandToStartRound, (jump >= 12 || selfOut),
                roundAge >= 10, freshRanks.count >= 1 {
                 // 当场重开，不再等第二帧：跃变本身就是"发牌"的独占特征
                 //（假命中凑不出 24 张、多认漂移只有 2~4 张），

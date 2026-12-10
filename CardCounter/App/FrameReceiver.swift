@@ -325,11 +325,13 @@ final class FrameReceiver: ObservableObject {
         // v70：结算页（四条贯穿屏幕的名次长条：青绿 / 亮橙）出现 = 这一局真打完了。
         // 这是唯一的退局判据 —— 不能用"手牌区空了"：两帮四人里一个人出完牌后这一局还要接着打，
         // 手牌空只代表"我打完了"（v69 用它退局，用户在残局被整盘归零）。
-        // 连续 2 帧确认（结算页会一直停到用户点"继续"，不差这一帧）。
+        // v74：1 帧即可（原来要连续 2 帧）。用户点"继续"按得快时，结算页可能只被采到 1 帧，
+        // 2 帧确认就永远不成立，面板挂着上一局的数字一直不刷新。
+        // 误判代价可控：实测结算页特征值 0.49~0.61，其它画面最高 0.16（341 帧扫描）。
         let settle = image.cgImage.map { recognizer.settleScreen($0) } ?? false
         if settle {
             settleFrames += 1
-            if settleFrames >= 2 {
+            if settleFrames >= 1 {
                 settleFrames = 0
                 // 上一局的一切都在这里断干净，下一局开牌从零开始
                 handCache = []
