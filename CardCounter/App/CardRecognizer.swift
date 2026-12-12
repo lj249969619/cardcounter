@@ -649,29 +649,59 @@ final class CardRecognizer {
         return Float(beige) / Float(gw * gh) >= 0.10
     }
 
-    /// v70：这一帧是不是**结算页**（名次列表）。
+    /// v75：这一帧是不是**结算页**（名次列表）—— 按真机截图重新标定。
     ///
     /// 退局判据必须是画面，不能是"手牌区空了"——两帮四人，一个人出完牌这一局还在打，
     /// 手牌空只是"我打完了"，用它退局就会在残局把整盘记录清掉（实拍：出完最后两张、
     /// 倒计时还剩 19 秒，面板直接归零）。
     ///
-    /// 结算页 = 四条横贯屏幕的名次长条，青绿（≈ RGB 50,115,125）与亮橙（≈ RGB 235,175,80）
-    /// 交替铺满中央。牌桌是深蓝格纹布、牌是中性白、按钮是小块纯色，都不会有大面积青+橙。
-    /// 341 张历史帧实测：结算页 0.49 / 0.56 / 0.57 / 0.61，其余最高 0.16（中位数 0.00）。
+    /// v70 那版是"左上角一块 ROI 里橙+青的占比 ≥0.30"，真机 1334x750 结算页实测只有
+    /// **0.477**（橙 0.29 + 青 0.19），余量太薄：手指搭在上面、聊天窗露一点、结算长条
+    /// 还在飞入动画里、或者换个机型长条位置偏一点，就掉到门槛以下 → 退局丢帧 → 用户
+    /// 说的"点继续点快了就不刷新"。
+    ///
+    /// v75 改成**逐行扫描长条结构**，不再依赖任何固定坐标：
+    /// 把整帧压到 96x54，对每一行统计"横向一段（6%~56% 宽）里橙/青像素的占比"。
+    /// 结算页是四条**横贯屏幕**的名次长条（亮橙 ≈ RGB 233,166,59 / 青绿 ≈ RGB 47,127,142），
+    /// 所以对应行几乎整行都是橙或青；牌桌是深蓝格纹布、牌是中性白、按钮是小块纯色，
+    /// 都凑不出"整行都是橙/青"。
+    ///
+    /// 真机截图实测（96x54 网格、门槛 0.55）：结算页 **23 行**命中（占比 0.55~0.99），
+    /// 64 张历史牌局/面板/残局帧全部 **0 行**。判据取 10 行 —— 约 2.5 条长条的高度。
+    /// 只扫左半幅是为了扛住"开着聊天窗"：右侧被米色聊窗整块盖掉时，左半幅的长条还在。
+    /// 竖着存进来的帧（没旋转的原始 buffer）自动把判据转 90° 再判。
+    private(set) var lastSettleRows = 0
+
     func settleScreen(_ cg: CGImage) -> Bool {
-        let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let r = CGRect(x: 0.03 * W, y: 0.16 * H, width: 0.43 * W, height: 0.52 * H).integral
-        guard r.width > 8, r.height > 8, let crop = cg.cropping(to: r) else { return false }
-        let gw = 48, gh = 40
-        guard let px = rawRGBA(crop, width: gw, height: gh) else { return false }
-        var n = 0
-        for i in stride(from: 0, to: gw * gh * 4, by: 4) {
-            let rr = Int(px[i]), gg = Int(px[i + 1]), bb = Int(px[i + 2])
-            let cyan = gg > 100 && bb > 100 && rr < 85 && abs(gg - bb) < 70
-            let amber = rr > 170 && gg > 120 && gg < 210 && bb < 100
-            if cyan || amber { n += 1 }
+        let gw = 96, gh = 54
+        guard let px = rawRGBA(cg, width: gw, height: gh) else { lastSettleRows = 0; return false }
+        // 长条沿"屏幕宽"方向铺开：横帧是行，竖帧是列
+        let portrait = cg.height > cg.width
+        func isBand(_ x: Int, _ y: Int) -> Bool {
+            let i = (y * gw + x) * 4
+            let r = Int(px[i]), g = Int(px[i + 1]), b = Int(px[i + 2])
+            let cyan = g > 95 && b > 95 && r < 90 && abs(g - b) < 75
+            let amber = r > 165 && g > 110 && g < 215 && b < 105
+            return cyan || amber
         }
-        return Float(n) / Float(gw * gh) >= 0.30
+        var rows = 0
+        if portrait {
+            let y0 = Int(Double(gh) * 0.06), y1 = Int(Double(gh) * 0.56)
+            for x in 0..<gw {
+                var hit = 0
+                for y in y0..<y1 where isBand(x, y) { hit += 1 }
+                if Float(hit) / Float(max(1, y1 - y0)) >= 0.55 { rows += 1 }
+            }
+        } else {
+            let x0 = Int(Double(gw) * 0.06), x1 = Int(Double(gw) * 0.56)
+            for y in 0..<gh {
+                var hit = 0
+                for x in x0..<x1 where isBand(x, y) { hit += 1 }
+                if Float(hit) / Float(max(1, x1 - x0)) >= 0.55 { rows += 1 }
+            }
+        }
+        lastSettleRows = rows
+        return rows >= 10
     }
 
     /// 80x48 的 RGBA 降采样（判断"这块画面是什么颜色"用，只需几十微秒）

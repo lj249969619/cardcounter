@@ -84,8 +84,7 @@ final class FrameReceiver: ObservableObject {
     /// 发牌分两批，锁早了会少算两三张，而手牌区一旦静止就不再重读，
     /// 那样"补全"永远等不到后发的那两张（整局剩余跟着偏）。
     private var framesSinceLock = 0
-    /// v70：连续几帧看到结算页（2 帧确认，避免结算动画第一帧误判）
-    private var settleFrames = 0
+    /// v75：结算页一帧即退局，不再做多帧确认（settleFrames 已删除）
     private let queue = DispatchQueue(label: "counter.recognize", qos: .userInitiated)
 
     /// 单帧在飞标志 + 待办标志（只在主线程读写）
@@ -291,6 +290,37 @@ final class FrameReceiver: ObservableObject {
         }
         // v49 诊断：录屏原始帧尺寸（自动旋转前）。竖帧/旋转方向判断出错时会和后面那个不一样。
         let rawDims = "\(raw.cgImage?.width ?? 0)x\(raw.cgImage?.height ?? 0)"
+
+        // v75：结算页判定挪到**所有门控之前**，而且直接判未旋转的原始帧。
+        // 结算页没有手牌、玩家可能还开着聊天窗、方向判定也可能停在"待判"——
+        // 这三个门（竖帧待判 / 被聊天窗遮挡 / 手牌空）都会把这一帧整帧丢掉，
+        // 退局于是永远等不到。色带判据只看颜色在横向上占多宽，跟方向、遮挡都无关。
+        if let rcg = raw.cgImage, recognizer.settleScreen(rcg) {
+            frameIndex += 1
+            let idx = frameIndex
+            let rows = recognizer.lastSettleRows
+            // 上一局的一切都在这里断干净，下一局开牌从零开始
+            handCache = []
+            handSig = ""
+            handSigCount = 0
+            handPeak = []
+            handPeakCount = 0
+            handFlatFrames = 0
+            handMissFrames = 0
+            handStable = false
+            lastLocked = false
+            framesSinceLock = 0
+            playsCache = [.partner: [], .left: [], .selfPlayer: [], .right: []]
+            DispatchQueue.main.async {
+                self.framesReceived = idx
+                self.frameDims = rawDims
+                self.state.overlayBlocked = false
+                self.state.dbg = "v75 \(orientationTag) F\(idx) \(rawDims) 结算页 \(rows)行 → 新一局"
+                self.state.endRound()
+            }
+            return
+        }
+
         var image = autoOrient(raw)
         frameIndex += 1
         let dims = "\(image.cgImage?.width ?? 0)x\(image.cgImage?.height ?? 0)"
@@ -322,40 +352,8 @@ final class FrameReceiver: ObservableObject {
             return
         }
 
-        // v70：结算页（四条贯穿屏幕的名次长条：青绿 / 亮橙）出现 = 这一局真打完了。
-        // 这是唯一的退局判据 —— 不能用"手牌区空了"：两帮四人里一个人出完牌后这一局还要接着打，
-        // 手牌空只代表"我打完了"（v69 用它退局，用户在残局被整盘归零）。
-        // v74：1 帧即可（原来要连续 2 帧）。用户点"继续"按得快时，结算页可能只被采到 1 帧，
-        // 2 帧确认就永远不成立，面板挂着上一局的数字一直不刷新。
-        // 误判代价可控：实测结算页特征值 0.49~0.61，其它画面最高 0.16（341 帧扫描）。
-        let settle = image.cgImage.map { recognizer.settleScreen($0) } ?? false
-        if settle {
-            settleFrames += 1
-            if settleFrames >= 1 {
-                settleFrames = 0
-                // 上一局的一切都在这里断干净，下一局开牌从零开始
-                handCache = []
-                handSig = ""
-                handSigCount = 0
-                handPeak = []
-                handPeakCount = 0
-                handFlatFrames = 0
-                handMissFrames = 0
-                handStable = false
-                lastLocked = false
-                playsCache = [.partner: [], .left: [], .selfPlayer: [], .right: []]
-                let idx = frameIndex
-                DispatchQueue.main.async {
-                    self.framesReceived = idx
-                    self.frameDims = dims
-                    self.state.overlayBlocked = false
-                    self.state.endRound()
-                }
-                return
-            }
-        } else {
-            settleFrames = 0
-        }
+        // 结算页判定已上移到本方法最前面（v75）：那里用未旋转的原始帧，不受
+        // "竖帧待判 / 被聊天窗遮挡" 这两个门控影响。
 
         // 1) 极轻量变化检测（v41：只在白卡区域上比，倒计时/头像动画不再触发）
         let changed = recognizer.sceneChanged(in: image)
