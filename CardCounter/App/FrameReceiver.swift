@@ -299,6 +299,7 @@ final class FrameReceiver: ObservableObject {
             frameIndex += 1
             let idx = frameIndex
             let rows = recognizer.lastSettleRows
+            let tag = orientationTag
             // 上一局的一切都在这里断干净，下一局开牌从零开始
             handCache = []
             handSig = ""
@@ -315,7 +316,7 @@ final class FrameReceiver: ObservableObject {
                 self.framesReceived = idx
                 self.frameDims = rawDims
                 self.state.overlayBlocked = false
-                self.state.dbg = "v75 \(orientationTag) F\(idx) \(rawDims) 结算页 \(rows)行 → 新一局"
+                self.state.dbg = "v75 \(tag) F\(idx) \(rawDims) 结算页 \(rows)行 → 新一局"
                 self.state.endRound()
             }
             return
