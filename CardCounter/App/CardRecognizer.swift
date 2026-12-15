@@ -217,8 +217,8 @@ final class CardRecognizer {
     private(set) var scaleLocked: Float?
     /// 诊断：最近一次认手牌用的尺度
     private(set) var lastHandScale: Float = 1.0
-    /// 诊断：最近一次认手牌用的 ROI（悬浮窗画"手牌区缩略条"用）
-    private(set) var lastHandROI = CGRect(x: 0.075, y: 0.636, width: 0.915, height: 0.112)
+    /// 诊断：最近一次认手牌用的 ROI（悬浮窗画"手牌区缩略条"用）—— 基准 1334x750 像素坐标
+    private(set) var lastHandROI = CGRect(x: 0.075 * 1334, y: 0.636 * 750, width: 0.915 * 1334, height: 0.112 * 750)
     /// 连续多少帧认不出手牌了（用来决定"清掉方向和尺度缓存"）
     private var badHandFrames = 0
     /// 手牌张数达到这个数才认为"真的认出来了"（两帮开局 27 张，发牌动画中途会只认出 6~10 张）
@@ -226,15 +226,32 @@ final class CardRecognizer {
 
     // MARK: - 区域
 
-    /// 手牌区（差分 + 兜底全扫用）
-    private let handRegion = CGRect(x: 0.075, y: 0.622, width: 0.915, height: 0.312)
+    /// v75：**自适应坐标映射**（基准 1334x750 画面 → 当前帧像素）。
+    ///
+    /// 换机型之所以会"全部认不出"：下面所有 ROI、出牌带、模板窗口都是按 1334x750 标定的
+    /// 绝对像素，旧代码一律乘 `W/1334`。19.5:9 的机器上帧是 2556x1179，`W/1334 = 1.916`
+    /// 而高度实际只放大 `1179/750 = 1.572` —— 纵向坐标被多放大 22%，手牌带直接掉到牌面外。
+    ///
+    /// 游戏画面是 16:9、**高度撑满、水平居中**（两侧黑边，不拉伸），所以：
+    ///   缩放 `k = H/750`；横向以屏幕中线为锚 `x' = W/2 + (x-667)·k`；纵向 `y' = y·k`。
+    /// 在 1334x750 的机器上 k=1、W/2=667：`x' = x、y' = y`，**逐像素恒等** ——
+    /// 已标定的一切行为一点不变；只有别的宽高比才真正生效。
+    @inline(__always)
+    static func fit(_ r: CGRect, W: CGFloat, H: CGFloat) -> CGRect {
+        let k = H / 750.0
+        return CGRect(x: W / 2 + (r.minX - 667) * k, y: r.minY * k,
+                      width: r.width * k, height: r.height * k)
+    }
+
+    /// 手牌区（差分 + 兜底全扫用）—— 基准 1334x750 的像素坐标（原 0.075/0.622/0.915/0.312 分数）
+    private let handRegion = CGRect(x: 0.075 * 1334, y: 0.622 * 750, width: 0.915 * 1334, height: 0.312 * 750)
     /// v41：手牌角标横带。实测一副 24 张牌的点数角标全部落在同一条 ~0.10 高的带上，
     /// 原来在 0.31 高的范围内扫，八成窗口是永远不可能有角标的牌面/桌面。
     /// 上边界留到 0.636 是为了兜住"选中的牌会往上弹"那一下。
-    private let handBand = CGRect(x: 0.075, y: 0.636, width: 0.915, height: 0.112)
+    private let handBand = CGRect(x: 0.075 * 1334, y: 0.636 * 750, width: 0.915 * 1334, height: 0.112 * 750)
     /// v41：出牌区。用户红框的 y 到 0.625，但下半部分（0.48 以下）从来没出现过牌，
     /// 纯属白扫；收窄后面积少三成。
-    private let tableRegion = CGRect(x: 0.187, y: 0.178, width: 0.625, height: 0.320)
+    private let tableRegion = CGRect(x: 0.187 * 1334, y: 0.178 * 750, width: 0.625 * 1334, height: 0.320 * 750)
 
     /// 差分基准（只在白底区域上比，见 diffRatio）
     private var prevHandGrid: [Float]?
@@ -289,8 +306,7 @@ final class CardRecognizer {
     private func diffRatio(_ cg: CGImage, roi: CGRect,
                            w: Int, h: Int, prev: inout [Float]?) -> Float {
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let px = CGRect(x: roi.minX * W, y: roi.minY * H,
-                        width: roi.width * W, height: roi.height * H)
+        let px = Self.fit(roi, W: W, H: H)
         guard let crop = cg.cropping(to: px),
               let g = rawGray(crop, width: w, height: h) else { return 1 }
         let old = prev
@@ -482,8 +498,10 @@ final class CardRecognizer {
                                      limit: Int, into out: inout [Hit]) {
         guard limit > 0, hits.count >= 8, let cg = image.cgImage else { return }
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let s = W / 1334.0
-        let roiW = roi.width * W
+        // v75：s 由高度定（基准 1334x750），ROI 走自适应映射（1334x750 时恒等）
+        let s = H / 750.0
+        let roiPx = Self.fit(roi, W: W, H: H)
+        let roiW = roiPx.width
         var xs = hits.map { $0.centerX * roiW }.sorted()
         var diffs: [CGFloat] = []
         for i in 1..<xs.count { diffs.append(xs[i] - xs[i - 1]) }
@@ -520,7 +538,7 @@ final class CardRecognizer {
         }
 
         // 角标窗口的顶边：用命中自己的 y 反推（同一手牌所有角标共用一个 y）
-        let top = (roi.minY + hits[0].centerY * roi.height) * H - 20 * s
+        let top = roiPx.minY + hits[0].centerY * roiPx.height - 20 * s
         var count = 0
         // v58：从「已认出的那张王」的左边一格开始接，而不是从点阵最左端凭空外推
         var sx = startLeftOf * roiW - pitch
@@ -532,7 +550,7 @@ final class CardRecognizer {
             var white: Float = 0
             for dy in [-4, 0, 4] as [CGFloat] {
                 // hits 的 centerX 是相对 ROI 的，bestRankAt 要的是整图像素坐标
-                let r = bestRankAt(cg, x: roi.minX * W + sx + 4 * s, y: top + dy,
+                let r = bestRankAt(cg, x: roiPx.minX + sx + 4 * s, y: top + dy,
                                    winW: 36 * s, winH: 40 * s, set: hand, flipV: flipV)
                 best = max(best, r.score)
                 if dy == 0 { white = r.white }
@@ -546,7 +564,7 @@ final class CardRecognizer {
             //   真王    顶部 0.93      / 整个角标窗 0.61
             //   头像    顶部 0.00      / 整个角标窗 0.26~0.34
             // 再叠加"角标窗整体也要够白"，两头都留了安全余量。
-            let bands = slotWhiteBands(cg, x: roi.minX * W + sx + 4 * s, y: top,
+            let bands = slotWhiteBands(cg, x: roiPx.minX + sx + 4 * s, y: top,
                                        w: 34 * s, h: 150 * s, flipV: flipV)
             lastJokerWalk.append(bands.top)
             if best >= 0.72 || bands.top < 0.55 || bands.all < 0.40 || white < 0.30 { break }
@@ -617,8 +635,7 @@ final class CardRecognizer {
     func handWhiteRatio(_ cg: CGImage, roi: CGRect? = nil) -> Float {
         let r = roi ?? lastHandROI
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let px = CGRect(x: r.minX * W, y: r.minY * H,
-                        width: r.width * W, height: r.height * H)
+        let px = Self.fit(r, W: W, H: H)
         guard px.width >= 8, px.height >= 4, let crop = cg.cropping(to: px) else { return 0 }
         let gw = 80, gh = 12
         guard let g = rawGray(crop, width: gw, height: gh) else { return 0 }
@@ -637,7 +654,9 @@ final class CardRecognizer {
     /// 判成"被挡"以后整帧丢弃：不记出牌、不判手牌空、不退局，等聊天窗收起来再接着记。
     func overlayCovered(_ cg: CGImage) -> Bool {
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let r = CGRect(x: 0.36 * W, y: 0.18 * H, width: 0.46 * W, height: 0.62 * H).integral
+        // v75：基准坐标（原 0.36~0.82W × 0.18~0.80H），走自适应映射
+        let base = CGRect(x: 0.36 * 1334, y: 0.18 * 750, width: 0.46 * 1334, height: 0.62 * 750)
+        let r = Self.fit(base, W: W, H: H).integral
         guard r.width > 8, r.height > 8, let crop = cg.cropping(to: r) else { return false }
         let gw = 80, gh = 48
         guard let px = rawRGBA(crop, width: gw, height: gh) else { return false }
@@ -693,7 +712,13 @@ final class CardRecognizer {
                 if Float(hit) / Float(max(1, y1 - y0)) >= 0.55 { rows += 1 }
             }
         } else {
-            let x0 = Int(Double(gw) * 0.06), x1 = Int(Double(gw) * 0.56)
+            // v75：横向范围按"游戏画面"算（基准 0.06~0.56 × 1334），不按整帧宽 ——
+            // 19.5:9 的机器两侧有黑边，按整帧取会把黑边算进分母、把占比拉低。
+            // 1334x750 上就是原来的 Int(gw*0.06)=5 … Int(gw*0.56)=53。
+            let W = CGFloat(cg.width), H = CGFloat(cg.height), k = H / 750.0
+            let ax = (W / 2 + (0.06 * 1334 - 667) * k) / W * CGFloat(gw)
+            let bx = (W / 2 + (0.56 * 1334 - 667) * k) / W * CGFloat(gw)
+            let x0 = max(0, Int(ax)), x1 = min(gw, Int(bx))
             for y in 0..<gh {
                 var hit = 0
                 for x in x0..<x1 where isBand(x, y) { hit += 1 }
@@ -855,10 +880,10 @@ final class CardRecognizer {
     private func jokersInBand(_ cg: CGImage, band: CGRect, flipV: Bool,
                               takenXs: [Int] = []) -> (Int, [Int]) {
         guard playedJoker.count > 0, playedNumeric.count > 0 else { return (0, []) }
-        let W = CGFloat(cg.width)
-        let s = W / 1334.0
-        let px = CGRect(x: band.minX * s, y: band.minY * s,
-                        width: band.width * s, height: band.height * s).integral
+        let W = CGFloat(cg.width), H = CGFloat(cg.height)
+        // v75：比例由高度定 + 出牌带走自适应映射（1334x750 时与原式恒等）
+        let s = H / 750.0
+        let px = Self.fit(band, W: W, H: H).integral
         guard px.width > 80, px.height > 50,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
               let crop = cg.cropping(to: px) else { return (0, []) }
@@ -952,10 +977,10 @@ final class CardRecognizer {
     /// 前者用来判断"这一簇的每一张是不是都有主了"，后者用来挡"同一张牌被数成两张"。
     private func ranksInBand(_ cg: CGImage, band: CGRect, flipV: Bool)
         -> ([String], Float, Int, [Int], Int) {
-        let W = CGFloat(cg.width)
-        let s = W / 1334.0
-        let px = CGRect(x: band.minX * s, y: band.minY * s,
-                        width: band.width * s, height: band.height * s).integral
+        let W = CGFloat(cg.width), H = CGFloat(cg.height)
+        // v75：比例由高度定 + 出牌带走自适应映射（1334x750 时与原式恒等）
+        let s = H / 750.0
+        let px = Self.fit(band, W: W, H: H).integral
         guard px.width > 80, px.height > 50,
               px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
               let crop = cg.cropping(to: px) else { return ([], -1, 0, [], 0) }
@@ -1266,13 +1291,13 @@ final class CardRecognizer {
         guard let cg = image.cgImage, set.count > 0 else { return [] }
 
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let px = CGRect(x: roi.minX * W, y: roi.minY * H,
-                        width: roi.width * W, height: roi.height * H)
+        // v75：ROI 是基准 1334x750 像素坐标，走自适应映射（1334x750 时与原式恒等）
+        let px = Self.fit(roi, W: W, H: H)
         guard px.width > 32, px.height > 32, let crop = cg.cropping(to: px) else { return [] }
 
-        // 模板按 1334x750 标定；广播扩展可能降采样（1000x562），必须按输入宽度换算，
-        // 否则窗口与字比例不符 -> 永远 0 命中
-        let s = W / 1334.0
+        // 模板按 1334x750 标定；缩放比例由**高度**定（k = H/750）：
+        // 换到 19.5:9 的机器上画面高度撑满、两侧黑边，按宽度算会把纵向多放大 20%+
+        let s = H / 750.0
         let gw = Int(24 * px.width / (size.width * s))
         let gh = Int(24 * px.height / (size.height * s))
         guard gw > 30, gh > 30 else { return [] }

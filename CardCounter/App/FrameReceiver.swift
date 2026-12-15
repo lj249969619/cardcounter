@@ -586,8 +586,8 @@ final class FrameReceiver: ObservableObject {
     static func strip(_ image: UIImage, roi: CGRect) -> UIImage? {
         guard let cg = image.cgImage else { return nil }
         let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        let px = CGRect(x: roi.minX * W, y: roi.minY * H,
-                        width: roi.width * W, height: roi.height * H)
+        // v75：roi 是基准 1334x750 像素坐标，走自适应映射（1334x750 时恒等）
+        let px = CardRecognizer.fit(roi, W: W, H: H)
         guard px.width > 8, px.height > 8, let crop = cg.cropping(to: px) else { return nil }
         let size = CGSize(width: 288, height: 22)
         let fmt = UIGraphicsImageRendererFormat()
