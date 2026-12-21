@@ -1,0 +1,366 @@
+mixed-port: 7897
+allow-lan: true
+mode: rule
+log-level: info
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+proxies:
+- name: 美国-Reality01
+  type: vless
+  server: 206.82.7.68
+  port: 2613
+  uuid: a40ef5b4-9382-4c09-8297-e104aae74000
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: setup.office.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: i-gHI-RU5PXt2SACjULHwLDe2DaRkqr13O3oTggAgFg
+    short-id: 104b5080b3b96f0d
+- name: 美国-AnyTLS01
+  type: anytls
+  server: 180.178.59.211
+  port: 2053
+  password: ehr0LdEyzE2OMas5cErSKDLb
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 美国-Reality02
+  type: vless
+  server: 180.178.59.203
+  port: 2617
+  uuid: 3a570b48-4467-450a-ab68-dd1241b01bad
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: download.nvidia.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: L-a9ZpCkQIdSC4PzR7q3VC2TFVQ4p7vFWxZOka9v73M
+    short-id: d1ccf838d48ba709
+- name: 美国-AnyTLS02
+  type: anytls
+  server: 206.82.7.68
+  port: 2053
+  password: qosIEzKNfpVWJc6EnrYOGWCI
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 美国-Reality03
+  type: vless
+  server: 180.178.59.211
+  port: 2601
+  uuid: 5255327f-5413-4492-af60-9b89a824cd70
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: www.apple.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: VoWxWkA96KbQ5iMkWpFzTHcHGzfX8W2kwbkOa287UT8
+    short-id: 270f638dc445fb20
+- name: 美国-AnyTLS03
+  type: anytls
+  server: 198.245.3.251
+  port: 2053
+  password: tMFAizfZS0h0Vhet4MlmB8yH
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 美国-AnyTLS04
+  type: anytls
+  server: 180.178.59.203
+  port: 2053
+  password: SJgg4MADXE8gZLLnpbaPgYTa
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 美国-Reality04
+  type: vless
+  server: 180.178.58.19
+  port: 2603
+  uuid: 241fb9a1-f6a0-4821-80c9-ff8284437b12
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: osxapps.itunes.apple.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: Ei0MX_tzU6KA06PjwI47B9q8FcGLO50_LlCdMGYdeEc
+    short-id: 71732ee1e21fe3b6
+- name: 美国-AnyTLS05
+  type: anytls
+  server: 180.178.58.19
+  port: 2053
+  password: erfZL3xzQpstBm1Nf3hvN4z
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-Reality01
+  type: vless
+  server: 194.187.117.152
+  port: 2617
+  uuid: 87aa1648-35ce-420b-85df-7762fd3ed15c
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: download.nvidia.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: r2C4053wkBhuNznYNQ7snHk1KhhP9lZB4zlkeebEfxE
+    short-id: c5d9b54df1ce0fdf
+- name: 法国-AnyTLS01
+  type: anytls
+  server: 151.244.103.193
+  port: 2053
+  password: DKsAG6COXEvea4DlAnawpD6S
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-Reality02
+  type: vless
+  server: 194.187.117.185
+  port: 2607
+  uuid: 7a6ecdbe-2b9c-46f3-9a69-37e182bf6e5a
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: files.pythonhosted.org
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: cqnxzlFQ6r7j7QdDvQQTV-pzQNMyzZI_Z_tOc5ODQlM
+    short-id: 3a089607d3222b17
+- name: 荷兰-Reality01
+  type: vless
+  server: 146.247.121.13
+  port: 2615
+  uuid: a9fec2ee-cf92-45ff-b9fb-f58e80c84f1f
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: www.asus.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: igYW-tt3woejdwuAtWBJRr_q4eaO8FTbVjWOAvwGKTc
+    short-id: f0e2d913c8ab6547
+- name: 法国-Reality03
+  type: vless
+  server: 154.16.18.184
+  port: 2613
+  uuid: e63e3505-fedf-479c-b5b2-6acdf1be2b68
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: setup.office.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: FnuSGEJ8Aj-ygfQbs2seLwHqbE43XtgpM4-mD1n46Rg
+    short-id: 0847183cb8664ec0
+- name: 法国-AnyTLS02
+  type: anytls
+  server: 194.187.117.152
+  port: 2053
+  password: QoahMY02hJbSdC74b0R5xI
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-Reality04
+  type: vless
+  server: 151.244.103.144
+  port: 2609
+  uuid: cd09b6be-e7b1-4752-bb21-6a5a8b9cdb98
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: www.bing.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: i7BR1Mp4Wkw-pDftHdX8p2oRZE7JTgFlrXC1wuQThSg
+    short-id: a5369e8a42e02208
+- name: 法国-AnyTLS03
+  type: anytls
+  server: 151.244.103.144
+  port: 2053
+  password: OHpgRYkgF9iRWTZOTnXPvg7
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-AnyTLS04
+  type: anytls
+  server: 194.187.117.185
+  port: 2053
+  password: XgaIORVe1IHwKIJZx1bI1z
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-AnyTLS05
+  type: anytls
+  server: 154.16.18.184
+  port: 2053
+  password: yik9myuoDxeE6ZJjsQC8F3l
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 法国-Reality05
+  type: vless
+  server: 194.187.117.153
+  port: 2621
+  uuid: 75d2730f-1962-4e54-ad58-e36e960d8e0b
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: images.samsung.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: Po_1bQyf9YWVMXJUKqhokNCAE5J4sQARFXtSoFTYWnQ
+    short-id: a191b162288a4155
+- name: 法国-Reality06
+  type: vless
+  server: 151.244.103.193
+  port: 2609
+  uuid: c01621aa-9d26-43e7-ab73-7319dc97d6aa
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: www.bing.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: RKDYqH1CyHfRBGmXOF7Jj-LZ2SGljKRd7ibEY3iJMVE
+    short-id: 553278a14876bf26
+- name: 法国-AnyTLS06
+  type: anytls
+  server: 194.187.117.153
+  port: 2053
+  password: HceqDJUJ99eLZE3O05BIsA
+  udp: true
+  sni: www.apple.com
+  skip-cert-verify: true
+  client-fingerprint: chrome
+- name: 荷兰-Reality02
+  type: vless
+  server: 146.247.121.3
+  port: 2601
+  uuid: 48fc181c-b2e8-4b1d-8f5a-03ba6f3e6d02
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: www.apple.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: JQ3xxvnHcxeFLL6aRWCYoxUR7V-2ZlyO7d5m5tv_WGo
+    short-id: fd4cdc5ddd8ee0e4
+- name: 美国-Reality05
+  type: vless
+  server: 198.245.3.251
+  port: 2608
+  uuid: 6e62e926-b3d5-4758-a19a-2349ff0254f7
+  network: tcp
+  tls: true
+  udp: true
+  flow: xtls-rprx-vision
+  servername: downloads.dell.com
+  client-fingerprint: chrome
+  reality-opts:
+    public-key: kNoGgOf1XaXSNc4lRrNLbOZJhpTYapwz0MAmAZmlJVI
+    short-id: a31b5d72c0701783
+proxy-groups:
+- name: 🚀 节点选择
+  type: select
+  proxies:
+  - ♻️ 自动选择
+  - 美国-Reality01
+  - 美国-AnyTLS01
+  - 美国-Reality02
+  - 美国-AnyTLS02
+  - 美国-Reality03
+  - 美国-AnyTLS03
+  - 美国-AnyTLS04
+  - 美国-Reality04
+  - 美国-AnyTLS05
+  - 法国-Reality01
+  - 法国-AnyTLS01
+  - 法国-Reality02
+  - 荷兰-Reality01
+  - 法国-Reality03
+  - 法国-AnyTLS02
+  - 法国-Reality04
+  - 法国-AnyTLS03
+  - 法国-AnyTLS04
+  - 法国-AnyTLS05
+  - 法国-Reality05
+  - 法国-Reality06
+  - 法国-AnyTLS06
+  - 荷兰-Reality02
+  - 美国-Reality05
+  - DIRECT
+- name: ♻️ 自动选择
+  type: url-test
+  url: http://www.gstatic.com/generate_204
+  interval: 300
+  tolerance: 50
+  proxies:
+  - 美国-Reality01
+  - 美国-AnyTLS01
+  - 美国-Reality02
+  - 美国-AnyTLS02
+  - 美国-Reality03
+  - 美国-AnyTLS03
+  - 美国-AnyTLS04
+  - 美国-Reality04
+  - 美国-AnyTLS05
+  - 法国-Reality01
+  - 法国-AnyTLS01
+  - 法国-Reality02
+  - 荷兰-Reality01
+  - 法国-Reality03
+  - 法国-AnyTLS02
+  - 法国-Reality04
+  - 法国-AnyTLS03
+  - 法国-AnyTLS04
+  - 法国-AnyTLS05
+  - 法国-Reality05
+  - 法国-Reality06
+  - 法国-AnyTLS06
+  - 荷兰-Reality02
+  - 美国-Reality05
+- name: 🎯 直连
+  type: select
+  proxies:
+  - DIRECT
+  - 🚀 节点选择
+rules:
+- DOMAIN-SUFFIX,local,DIRECT
+- IP-CIDR,127.0.0.0/8,DIRECT
+- IP-CIDR,192.168.0.0/16,DIRECT
+- IP-CIDR,10.0.0.0/8,DIRECT
+- GEOIP,CN,DIRECT
+- MATCH,🚀 节点选择
