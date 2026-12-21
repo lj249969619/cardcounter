@@ -438,7 +438,11 @@ final class FrameReceiver: ObservableObject {
                     handSigCount = 1
                 }
                 // 发牌过程中张数只增不减，先记住"见过的最全的那一次"
-                if h.count > handPeakCount {
+                // v77：张数**相同**时也要换成最新一帧 —— 原来要求严格更多（>），
+                // 发牌中途误认成 27 张的那一帧（王×3、4×1）会把 handPeak 永久占住，
+                // 之后真正的 27 张（王×2、4×2）张数没变多就永远替不进来，整局剩余偏成 王-1、4+1。
+                // 改成 >= 后，张数一样多时以最后一帧为准，真正的满手牌能覆盖掉中途的错认。
+                if h.count >= handPeakCount {
                     handPeak = h
                     handPeakCount = h.count
                 }
