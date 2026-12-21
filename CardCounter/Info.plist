@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.76</string>
+	<string>1.77</string>
 	<key>CFBundleVersion</key>
-	<string>91</string>
+	<string>92</string>
 	<key>NSCameraUsageDescription</key>
 	<string>用于识别牌面</string>
 	<key>UIBackgroundModes</key>
