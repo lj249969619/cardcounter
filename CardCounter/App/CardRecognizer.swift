@@ -409,25 +409,25 @@ final class CardRecognizer {
         // v57：王 现在有了自己的角标模板（hand_templates.json 里的 "王" / "王|2"），
         // 大王（彩绘小丑）和小王（线稿小丑）各一份，实测命中分 0.89~0.94，
         // 与最近的点数模板（0.04~0.25）拉开 4 倍以上，不再靠"缺哪个槽"去猜。
-        // 点阵补王只作为兜底：当王被左侧头像压住、模板认不出来时仍然按白条补。
+        // v77：白条点阵补王已删除（见下），手牌王只走模板 + v63 补扫这两条路。
         let templJokers = bestHits.reduce(0) { $0 + ($1.rank == Deck.joker ? 1 : 0) }
         lastHandJokers = templJokers
         lastTemplJokers = templJokers
         lastJokerWalk = []
-        // v58：点阵补王只在「模板已经认出一张王」时才继续往左接。
-        // v57 是无条件从最左那个命中往左外推一格：左侧玩家的头像（白头盔 + 浅灰气泡）
-        // 白占比 0.79，正好过线，于是开局凭空多出一张王 ——
-        // 用户这帧 手27=26+1、王模0，实际 26 张、一张王都没有，面板「王」就凭空少了一张
-        //（用户："开牌王就省3张了"）。王在这游戏里永远连排在整手最左，
-        // 所以"接在已认出的王后面"就够用，不会再把头像/桌面算成一张。
-        if let f = bestFlip, templJokers > 0 {
-            let jokerXs = bestHits.filter { $0.rank == Deck.joker }.map { $0.centerX }
-            let leftJoker = jokerXs.min() ?? 0
-            // 兜底补王不能无限补：整副 108 张四人平摊，一手最多 27 张
-            let room = min(4 - templJokers, max(0, 27 - bestHits.count))
-            handJokersByLattice(image: image, roi: bestROI, flipV: f, hits: bestHits,
-                                startLeftOf: leftJoker, limit: room, into: &bestHits)
-        }
+        // v77：点阵补王（handJokersByLattice）整段删除。
+        //
+        // 它原本的用途是"王被左侧头像压住、王模板认不出来时沿点阵往左补一张"。
+        // 但实测（v77 用户两张截图）：
+        //   发牌时手牌还没到齐（26 张，最后一张 4 没到位），模板给出 2 张王 + 24 张数字，
+        //   room = min(4 - 2, 27 - 26) = 1，于是它往最左那张王的左边再走一格 ——
+        //   那一格是左侧头像（top=0.58 / all=0.49 / white=0.62），
+        //   刚好过旧门槛（0.55 / 0.40 / 0.30），凭空补出第 3 张王，
+        //   这一手就变成 27 张（王×3、4×1）。
+        //   等牌发完，真正的 27 张（王×2、4×2）因为"张数没比 handPeak 多"永远替不进来，
+        //   整局剩余固定偏成王 -1、4 +1（实拍面板 王=1/4=7，应为 王=2/4=6）。
+        // 现在手牌王有专属模板（hand_templates.json 的 "王" / "王|2"，实测 0.95 / 0.86），
+        // 被头像压住的那张也能直接认出来；templJokers == 0 时还有下面 v63 的补扫兜底。
+        // 这条靠"白条"猜王的通道只会制造幻影，删掉。
         // v63：王的补扫。0.84 的通用门槛对王来说太贴脸上了 ——
         // 王永远排在整手最左，而最左那张又最常被左侧头像压掉小半张，
         // 实测这一帧王的分数是 0.844（就压在门槛上），换个角度就掉到 0.83 → 少一张王。
@@ -477,124 +477,6 @@ final class CardRecognizer {
         lastHandROI = bestROI
         lastHandBest = bestScore
         return bestHits.sorted { $0.centerX < $1.centerX }.map { $0.rank }
-    }
-
-    /// v57：手牌里的王 —— **两条路**，模板优先、点阵兜底。
-    ///
-    /// 第一条（主）：v57 给王做了自己的角标模板（`hand_templates.json` 里的
-    /// "王" = 彩绘小丑版、"王|2" = 线稿小丑版），王跟数字牌一样被 `match()`
-    /// 直接认出来，命中分 0.89~0.94，而同一窗口里最近的点数模板只有 0.04~0.25。
-    /// 这类"把王也当成一个点数"的做法比以前所有几何猜法都稳。
-    ///
-    /// 第二条（兜底）：王被左侧头像压住、模板给不出分时，才回到点阵。
-    /// 手牌是等距排开的一条，点数字形只会出现在槽位上；先用命中的 x 拟合等距点阵
-    /// （带离群点剔除），再从**已经认出来的那张王**往左接（这游戏的王总连排在整手牌最左），
-    /// 槽里是「竖着一条白卡」却没有点数 -> 王。
-    ///
-    /// v57 把槽位判据从「顶部平均灰度」换成「白像素占比 + 整体白占比」：
-    /// 平均灰度会被中性灰的桌面/气泡骗过（实测桌面也有 0.55），白占比不会。
-    private func handJokersByLattice(image: UIImage, roi: CGRect, flipV: Bool,
-                                     hits: [Hit], startLeftOf: CGFloat,
-                                     limit: Int, into out: inout [Hit]) {
-        guard limit > 0, hits.count >= 8, let cg = image.cgImage else { return }
-        let W = CGFloat(cg.width), H = CGFloat(cg.height)
-        // v75：s 由高度定（基准 1334x750），ROI 走自适应映射（1334x750 时恒等）
-        let s = H / 750.0
-        let roiPx = Self.fit(roi, W: W, H: H)
-        let roiW = roiPx.width
-        var xs = hits.map { $0.centerX * roiW }.sorted()
-        var diffs: [CGFloat] = []
-        for i in 1..<xs.count { diffs.append(xs[i] - xs[i - 1]) }
-        guard diffs.count >= 4 else { return }
-        diffs.sort()
-        // 牌距初值：中位数（王留下的空槽是双倍间距，中位数不会被它带偏）
-        var pitch = diffs[diffs.count / 2]
-        guard pitch > 24 * s, pitch < 90 * s else { return }
-
-        // 迭代拟合 x0/pitch，同时剔掉离群命中（两侧头像、气泡上的误匹配）
-        var x0 = xs[0]
-        var kept = xs
-        for _ in 0..<2 {
-            var ks: [CGFloat] = []
-            var rxs: [CGFloat] = []
-            for x in kept {
-                let k = ((x - x0) / pitch).rounded()
-                if abs(x - (x0 + k * pitch)) < 0.3 * pitch {
-                    ks.append(k); rxs.append(x)
-                }
-            }
-            guard rxs.count >= 8 else { return }
-            var sk: CGFloat = 0, sx: CGFloat = 0, skk: CGFloat = 0, skx: CGFloat = 0
-            for (k, x) in zip(ks, rxs) { sk += k; sx += x; skk += k * k; skx += k * x }
-            let n = CGFloat(ks.count)
-            let den = n * skk - sk * sk
-            guard abs(den) > 1e-6 else { return }
-            let b = (n * skx - sk * sx) / den
-            let a = (sx - b * sk) / n
-            guard b > 24 * s, b < 90 * s else { return }
-            pitch = b
-            x0 = a
-            kept = rxs
-        }
-
-        // 角标窗口的顶边：用命中自己的 y 反推（同一手牌所有角标共用一个 y）
-        let top = roiPx.minY + hits[0].centerY * roiPx.height - 20 * s
-        var count = 0
-        // v58：从「已认出的那张王」的左边一格开始接，而不是从点阵最左端凭空外推
-        var sx = startLeftOf * roiW - pitch
-        lastJokerWalk = []
-        while count < limit, count < 4, sx > 0 {
-            // 角标的 y 允许上下晃 4px（发牌动画/选中上弹都会让整条手牌轻微位移），
-            // 取几个位置里的最高分：宁可"像数字"也不冤枉记成王
-            var best: Float = -9
-            var white: Float = 0
-            for dy in [-4, 0, 4] as [CGFloat] {
-                // hits 的 centerX 是相对 ROI 的，bestRankAt 要的是整图像素坐标
-                let r = bestRankAt(cg, x: roiPx.minX + sx + 4 * s, y: top + dy,
-                                   winW: 36 * s, winH: 40 * s, set: hand, flipV: flipV)
-                best = max(best, r.score)
-                if dy == 0 { white = r.white }
-            }
-            // v57：判据从「顶部平均亮度」换成「白像素占比」。
-            // v55 用的是顶边 36x12 的平均灰度：桌面/气泡那种中性灰也有 0.55 的亮度，
-            // 于是这一个槽位（左侧头像右缘）被当成第二张王 —— 用户这帧 手28=26+2，
-            // 实际 27=26+1，面板「王」少记一张。
-            // 白像素占比（灰度 > 158）把两者彻底分开，同一帧实测：
-            //   数字牌  顶部 0.74~0.99 / 整个角标窗 0.73~0.83
-            //   真王    顶部 0.93      / 整个角标窗 0.61
-            //   头像    顶部 0.00      / 整个角标窗 0.26~0.34
-            // 再叠加"角标窗整体也要够白"，两头都留了安全余量。
-            let bands = slotWhiteBands(cg, x: roiPx.minX + sx + 4 * s, y: top,
-                                       w: 34 * s, h: 150 * s, flipV: flipV)
-            lastJokerWalk.append(bands.top)
-            if best >= 0.72 || bands.top < 0.55 || bands.all < 0.40 || white < 0.30 { break }
-            let cx = (sx + 18 * s) / roiW
-            out.append(Hit(rank: Deck.joker, score: 0.5, centerX: cx,
-                           centerY: hits[0].centerY, gx: 0, gy: 0))
-            count += 1
-            sx -= pitch
-        }
-        lastHandJokers += count
-    }
-
-    /// v57：槽位的两个白占比 —— 顶部 12px（牌沿必须整片白卡）与整个角标窗。
-    /// 数字牌和王牌都有"一条竖直白条"，头像/气泡/桌面没有；
-    /// 用白像素占比而不是平均灰度，中性灰的桌面纹理不会再骗过阈值。
-    private func slotWhiteBands(_ cg: CGImage, x: CGFloat, y: CGFloat,
-                                w: CGFloat, h: CGFloat, flipV: Bool) -> (top: Float, all: Float) {
-        let px = CGRect(x: x, y: y, width: w, height: h).integral
-        guard px.minX >= 0, px.minY >= 0,
-              px.maxX <= CGFloat(cg.width), px.maxY <= CGFloat(cg.height),
-              let crop = cg.cropping(to: px),
-              let g = buildGrids(crop, width: 12, height: 24, withBright: true, flipV: flipV)
-        else { return (0, 0) }
-        var top: Float = 0, all: Float = 0
-        g.bright.withUnsafeBufferPointer { bp in
-            guard let b = bp.baseAddress else { return }
-            top = Float(rectSum(b, 13, 0, 0, 12, 2)) / 24
-            all = Float(rectSum(b, 13, 0, 0, 12, 24)) / 288
-        }
-        return (top, all)
     }
 
 
